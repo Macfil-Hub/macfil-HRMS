@@ -91,6 +91,22 @@ b.big{font-size:30px}.unread{background:#f3f7fd}.dcol{min-width:62px}.chips.left
 .balstrip{display:flex;gap:6px;margin:0 0 12px;cursor:pointer}.balstrip>div{flex:1;background:#fff;border:1px solid #e3e8ef;border-radius:12px;padding:8px 4px;text-align:center;font-size:12px;color:#5b6b7f}
 .balstrip b{display:block;font-size:20px;color:#1d2b3a}.balstrip .go{flex:.8;display:flex;align-items:center;justify-content:center;color:#2a4f7a;font-weight:600}
 details.hb{border:1px solid #e3e8ef;border-radius:10px;padding:8px 10px;margin:6px 0;background:#fff}details.hb summary{font-weight:600;cursor:pointer}details.hb .pre{margin-top:6px}mark{background:#fff3a0;padding:0}
+.ot-wrap{overflow:auto;border:1px solid #e3e8ef;border-radius:12px;background:#f7f9fc;padding:12px 4px;max-height:70vh}
+.ot{display:inline-block;width:max-content;min-width:100%;text-align:center}.ot ul{display:flex;justify-content:center;padding:20px 0 0;margin:0;position:relative}
+.ot li{list-style:none;position:relative;padding:20px 5px 0;text-align:center}
+.ot li::before,.ot li::after{content:"";position:absolute;top:0;right:50%;width:50%;height:20px;border-top:2px solid #9fb3c8}
+.ot li::after{right:auto;left:50%;border-left:2px solid #9fb3c8}
+.ot li:only-child::before,.ot li:only-child::after{display:none}.ot li:only-child{padding-top:0}
+.ot li:first-child::before,.ot li:last-child::after{border:0}
+.ot li:last-child::before{border-right:2px solid #9fb3c8;border-radius:0 8px 0 0}.ot li:first-child::after{border-radius:8px 0 0 0}
+.ot ul ul::before{content:"";position:absolute;top:0;left:50%;height:20px;border-left:2px solid #9fb3c8}
+.ot>ul{padding-top:0}.ot>ul>li::before,.ot>ul>li::after{display:none}.ot>ul>li{padding-top:0}
+.ot-card{display:inline-block;width:116px;background:#fff;border:1px solid #d5dde8;border-radius:12px;padding:8px 6px;box-shadow:0 1px 2px rgba(0,0,0,.05);vertical-align:top}
+.ot-card b{display:block;font-size:13px;line-height:1.2}.ot-card .small{font-size:11px;color:#5b6b7f;line-height:1.25;margin-top:2px}
+.ot-card.me{border-color:#2a4f7a;background:#eef4fb}
+.ot-av{width:38px;height:38px;border-radius:50%;background:#2a4f7a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto 5px}
+.ot-rest{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:4px 0 8px}.zoombar{display:flex;gap:6px;justify-content:flex-end;margin:4px 0}
+@media print{.ot-wrap{max-height:none;overflow:visible;border:0}.zoombar{display:none!important}@page{size:landscape}}
 </style>
 </head>
 <body>
@@ -564,12 +580,20 @@ async function renderTeam() {
     const byId = Object.fromEntries(S.staff.map(s => [s.id, s]));
     const cnt = st => all.filter(r => r.status === st).length;
     const list = all.filter(r => r.status === S.teamTab);
+    // forgot-to-clock: show what was already recorded that day + how many requests this month
+    const corr = list.filter(r => r.kind === 'CORRECTION' && r.status === 'PENDING'), dayLogs = {};
+    if (corr.length) {
+      const logs = await q(sb.from('attendance_log').select('staff_id,work_date,type,at').in('staff_id', [...new Set(corr.map(r => r.staff_id))]).in('work_date', [...new Set(corr.map(r => r.date_from))]).order('at'));
+      for (const l of logs) (dayLogs[l.staff_id + l.work_date] ||= []).push(`${ACT[l.type]} ${fmtTime(l.at)}`);
+    }
+    const corrN = r => all.filter(x => x.kind === 'CORRECTION' && x.staff_id === r.staff_id && ['PENDING', 'APPROVED'].includes(x.status) && x.date_from.slice(0, 7) === r.date_from.slice(0, 7)).length;
+    const corrInfo = r => r.kind !== 'CORRECTION' || r.status !== 'PENDING' ? '' : `<div class="small">That day already: <b>${esc((dayLogs[r.staff_id + r.date_from] || []).join(', ') || 'nothing')}</b> · ${corrN(r)} request(s) this month</div>`;
     main(`<div class="title"><h2>Team Leave</h2>${isHR() ? `<button class="btn" onclick="A.hrLeaveForm()">＋ Record leave for staff</button>` : ''}</div>
       ${seg([['PENDING', `Pending (${cnt('PENDING')})`], ['APPROVED', `Approved (${cnt('APPROVED')})`], ['REJECTED', `Rejected (${cnt('REJECTED')})`]], S.teamTab, 'A.teamTab')}
       <div class="card list">${list.length ? list.map(r => `<div class="row top"><div><b>${esc(byId[r.staff_id]?.name || '?')}</b> · ${reqLabel(r)}
         <div class="small">${r.kind === 'CORRECTION' ? `Add ${ACT[r.corr_type]} at ${String(r.corr_time).slice(0, 5)} on ${dayLabel(r.date_from)}` : `${dayLabel(r.date_from)}${r.date_to !== r.date_from ? ' – ' + dayLabel(r.date_to) : ''} · ${r.days} working day${r.days == 1 ? '' : 's'}`}</div>
         <div class="muted small">${r.reason ? esc(r.reason) + ' · ' : ''}applied ${fmtDate(C.ymd(r.created_at))}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div>
-        ${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">View slip</button>` : ''}</div>
+        ${corrInfo(r)}${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">${r.kind === 'CORRECTION' ? 'View proof' : 'View slip'}</button>` : r.kind === 'CORRECTION' ? '<span class="chip warn">no proof</span>' : ''}</div>
         ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>`);
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
@@ -1129,14 +1153,20 @@ function corrForm() {
     <div class="grid2"><label>What to add<select id="k_type">${Object.entries(ACT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
     <label>Time<input id="k_time" type="time" required></label></div>
     <label>Reason *<input id="k_reason" maxlength="200" placeholder="e.g. phone battery flat"></label>
+    <label>Proof${S.settings.corr_proof_required !== false ? ' *' : ''} (photo or screenshot)<input id="k_att" type="file" accept="image/*,application/pdf"></label>
+    <p class="muted small">Something that shows you were at work at that time, e.g. a WhatsApp message to your supervisor, a parking / toll / Touch 'n Go receipt, a signed delivery order, or a photo at the office. Max ${S.settings.corr_max_month ?? 3} requests a month.</p>
     <div id="k_err"></div><button class="btn primary big full" id="k_btn" onclick="A.submitCorr()">Send to HR</button>`);
 }
 async function submitCorr() {
   const b = $('#k_btn'), err = $('#k_err');
   if (!$('#k_time').value || !$('#k_reason').value.trim()) return err.innerHTML = '<div class="msg bad">Fill in the time and reason.</div>';
+  const f = $('#k_att').files[0];
+  if (!f && S.settings.corr_proof_required !== false) return err.innerHTML = '<div class="msg bad">Attach proof (photo or screenshot).</div>';
   busy(b, true);
   try {
-    await q(sb.rpc('submit_request', { p_kind: 'CORRECTION', p_from: $('#k_date').value, p_to: $('#k_date').value, p_half: false, p_reason: $('#k_reason').value, p_attachment: null, p_corr_type: $('#k_type').value, p_corr_time: $('#k_time').value, p_half_period: null }));
+    let path = null;
+    if (f) path = f.type === 'application/pdf' ? await uploadFile(f, 'pdf', 'application/pdf') : await uploadFile(await compressPhoto(f));
+    await q(sb.rpc('submit_request', { p_kind: 'CORRECTION', p_from: $('#k_date').value, p_to: $('#k_date').value, p_half: false, p_reason: $('#k_reason').value, p_attachment: path, p_corr_type: $('#k_type').value, p_corr_time: $('#k_time').value, p_half_period: null }));
     const msg = `Hi HR, ${S.me.name} forgot to clock: please add ${ACT[$('#k_type').value]} at ${$('#k_time').value} on ${fmtDate($('#k_date').value)}. Reason: ${$('#k_reason').value}.`;
     waModal('Correction sent ✓', 'HR', S.settings.hr_whatsapp, msg, 'Your request is in the app. HR will see it there.');
   } catch (e) { busy(b, false); err.innerHTML = `<div class="msg bad">${esc(errMsg(e))}</div>`; }
@@ -1145,30 +1175,45 @@ async function cancelReq(id) { if (!confirm('Cancel this request?')) return; try
 
 /* ---------- company rules ---------- */
 // ---------- Organization chart (everyone can see; HR sets Position + Reports to in Admin > Staff) ----------
-async function orgChart(co) {
+async function orgChart(co, mode) {
   try { if (!S.org || !co) S.org = await q(sb.rpc('org_chart')); } catch (e) { return toast(errMsg(e), true); }
+  if (mode) S.orgMode = mode; mode = S.orgMode || 'tree';
   const all = S.org, cos = [...new Set([...(S.companies || []), ...all.map(x => x.company)])].filter(c => all.some(x => x.company === c));
-  co = co || (cos.includes(S.me.company) ? S.me.company : cos[0]);
+  co = co || S.orgCo || (cos.includes(S.me.company) ? S.me.company : cos[0]); S.orgCo = co;
   const byId = Object.fromEntries(all.map(x => [x.id, x])), mine = all.filter(x => x.company === co);
   const kids = id => mine.filter(x => x.reports_to === id);
-  const card = x => `<div class="oc-card ${x.id === S.me.id ? 'me' : ''}"><b>${esc(x.name)}</b><div class="small">${esc(x.position || '')}</div><div class="muted small">${esc(x.dept || '')}</div></div>`;
+  const initials = n => n.replace(/\(.*?\)/g, '').trim().split(/\s+/).filter(w => !/^(bin|binti|a\/l|a\/p)$/i.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const short = n => { const m = n.match(/\(([^)]+)\)/); return m ? m[1] : n.split(' ').slice(0, 3).join(' '); };
+  const card = x => mode === 'tree'
+    ? `<div class="ot-card ${x.id === S.me.id ? 'me' : ''}" title="${esc(x.name)}"><div class="ot-av">${esc(initials(x.name))}</div><b>${esc(short(x.name))}</b><div class="small">${esc(x.position || '')}</div></div>`
+    : `<div class="oc-card ${x.id === S.me.id ? 'me' : ''}"><b>${esc(x.name)}</b><div class="small">${esc(x.position || '')}</div><div class="muted small">${esc(x.dept || '')}</div></div>`;
   const seen = new Set();
   const node = x => { if (seen.has(x.id)) return ''; seen.add(x.id); const k = kids(x.id);
     return `<li>${card(x)}${k.length ? `<ul>${k.map(node).join('')}</ul>` : ''}</li>`; };
-  // top = people with no boss in this company (a boss in another company is shown above them)
   const linked = new Set(mine.map(x => x.reports_to).filter(Boolean));
   const tops = mine.filter(x => !x.reports_to || !mine.some(y => y.id === x.reports_to)).filter(x => x.reports_to || linked.has(x.id) || ['boss', 'hod', 'hr'].includes(x.role));
   const outsideBoss = [...new Set(tops.map(x => x.reports_to).filter(Boolean))].map(id => byId[id]).filter(Boolean);
-  let tree = outsideBoss.length
+  const tree = outsideBoss.length
     ? outsideBoss.map(b => `<li>${card(b)}<ul>${tops.filter(t => t.reports_to === b.id).map(node).join('')}</ul></li>`).join('') + tops.filter(t => !t.reports_to).map(node).join('')
     : tops.map(node).join('');
   const rest = mine.filter(x => !seen.has(x.id)), depts = [...new Set(rest.map(x => x.dept || 'Other'))];
-  modal('Organization chart', `<div class="chips left">${cos.map(c => `<button class="chip ${c === co ? 'on' : ''}" onclick="A.orgChart(${esc(JSON.stringify(c))})">${esc(c)}</button>`).join('')}</div>
+  const restHtml = depts.map(d => `<div class="oc-dept">${esc(d)} <span class="muted small">(reporting line not set)</span></div><div class="ot-rest">${rest.filter(x => (x.dept || 'Other') === d).map(card).join('')}</div>`).join('');
+  modal('Organization chart', `<div class="row"><div class="chips left">${cos.map(c => `<button class="chip ${c === co ? 'on' : ''}" onclick="A.orgChart(${esc(JSON.stringify(c))})">${esc(c)}</button>`).join('')}</div>
+      <div class="chips"><button class="chip ${mode === 'tree' ? 'on' : ''}" onclick="A.orgChart(${esc(JSON.stringify(co))},'tree')">🌳 Chart</button><button class="chip ${mode === 'list' ? 'on' : ''}" onclick="A.orgChart(${esc(JSON.stringify(co))},'list')">☰ List</button></div></div>
     <div class="oc-co">${esc(co)} · ${mine.length} staff</div>
-    ${tree ? `<ul class="oc">${tree}</ul>` : ''}
-    ${depts.map(d => `<div class="oc-dept">${esc(d)}</div><ul class="oc">${rest.filter(x => (x.dept || 'Other') === d).map(x => `<li>${card(x)}</li>`).join('')}</ul>`).join('')}
+    ${mode === 'tree' ? `<div class="zoombar"><button class="btn small" onclick="A.orgZoom(-0.1)">－</button><button class="btn small" onclick="A.orgZoom(0)">Fit</button><button class="btn small" onclick="A.orgZoom(0.1)">＋</button></div>
+      <div class="ot-wrap" id="ot_wrap"><div class="ot" id="ot">${tree ? `<ul>${tree}</ul>` : ''}${restHtml}</div></div>`
+      : `${tree ? `<ul class="oc">${tree}</ul>` : ''}${depts.map(d => `<div class="oc-dept">${esc(d)}</div><ul class="oc">${rest.filter(x => (x.dept || 'Other') === d).map(x => `<li>${card(x)}</li>`).join('')}</ul>`).join('')}`}
     ${isHR() ? '<p class="muted small">To change this chart: Admin → Staff → Edit → "Position" and "Reports to".</p>' : ''}
     <button class="btn full" onclick="window.print()">🖨 Print / save as PDF</button>`, { wide: true });
+  if (mode === 'tree') { S.orgScale = null; orgZoom(0); }
+}
+function orgZoom(step) {
+  const t = $('#ot'), w = $('#ot_wrap'); if (!t || !w) return;
+  if (!step || S.orgScale == null) { t.style.zoom = 1; S.orgScale = Math.max(0.4, Math.min(1, (w.clientWidth - 12) / t.offsetWidth)); }
+  if (step) S.orgScale = Math.max(0.3, Math.min(1.5, S.orgScale + step));
+  t.style.zoom = S.orgScale;
+  w.scrollLeft = (w.scrollWidth - w.clientWidth) / 2; w.scrollTop = 0;
 }
 // ---------- Handbook & FAQ (free, no AI): search by keyword ----------
 async function handbook() {
@@ -1268,14 +1313,15 @@ async function admToday() {
       let key = 'notin', chip = '<span class="chip">Not in</span>';
       if (d.leave && !l.length) { key = 'leave'; chip = `<span class="chip info">${d.leave}</span>`; }
       else if (last) { key = last.type === 'OUT' ? 'out' : 'in'; chip = last.type === 'OUT' ? '<span class="chip">Out</span>' : last.type === 'BRK_OUT' ? '<span class="chip warn">On break</span>' : '<span class="chip ok">In</span>'; }
-      return { s, d, key, chip, sub: l.length ? `${C.hm(d.in)} ${esc(d.firstSite)}${d.out != null && last.type === 'OUT' ? ' → ' + C.hm(d.out) : ''}` : '' };
+      const pics = l.filter(x => x.selfie_path).map(x => `<button class="btn small" onclick="A.photo('${esc(x.selfie_path)}')">📷 ${x.type === 'OUT' ? 'Out' : 'In'} ${fmtTime(x.at)}</button>`).join(' ');
+      return { s, d, key, chip, pics, sub: l.length ? `${C.hm(d.in)} ${esc(d.firstSite)}${d.out != null && last.type === 'OUT' ? ' → ' + C.hm(d.out) : ''}` : '' };
     });
     const n = k => rows.filter(r => r.key === k).length;
     const order = { notin: 0, in: 1, out: 2, leave: 3 };
     adm(`<div class="tiles"><div class="tile ok"><span>In</span><b>${n('in') + n('out')}</b></div><div class="tile ${rows.some(r => r.d.late) ? 'bad' : ''}"><span>Late</span><b>${rows.filter(r => r.d.late).length}</b></div>
       <div class="tile"><span>On leave</span><b>${n('leave')}</b></div><div class="tile ${n('notin') ? 'warn' : ''}"><span>Not in</span><b>${n('notin')}</b></div></div>
       <div class="card list">${rows.sort((a, b) => order[a.key] - order[b.key] || a.s.name.localeCompare(b.s.name)).map(r => `<div class="row"><div><b>${esc(r.s.name)}</b> <span class="muted small">${esc(r.s.dept)}</span><div class="muted small">${r.sub}</div></div>
-        <div class="chips">${r.chip} ${r.d.late ? `<span class="chip bad">Late ${r.d.late}m</span>` : ''}</div></div>`).join('')}</div>`);
+        <div class="chips">${r.chip} ${r.d.late ? `<span class="chip bad">Late ${r.d.late}m</span>` : ''}</div></div>${r.pics ? `<div class="chips left" style="margin:-4px 0 6px">${r.pics}</div>` : ''}`).join('')}</div>`);
   } catch (e) { adm(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
 
@@ -1830,6 +1876,8 @@ function admSettings() {
     <div class="grid2"><label>Start work<input id="g_start" type="time" value="${t(s.start_time)}"></label><label>End work (Mon–Fri)<input id="g_end" type="time" value="${t(s.end_time)}"></label>
       <label>Saturday normal hours (beyond = OT)<input id="g_satn" type="number" step="0.5" value="${(s.sat_normal_min ?? 240) / 60}"></label>
       <label>OT counted when at least (min)<input id="g_otb" type="number" value="${s.ot_min_block ?? 30}"></label>
+      <label>Forgot-to-clock: max per month<input id="g_cmax" type="number" min="0" max="31" value="${s.corr_max_month ?? 3}"></label>
+      <label class="check"><input id="g_cproof" type="checkbox" ${s.corr_proof_required !== false ? 'checked' : ''}> Forgot-to-clock needs proof</label>
       <label>Lunch length (min)<input id="g_lunch" type="number" value="${s.lunch_min}"></label><label>Flexi day<select id="g_flexi">${[1, 2, 3, 4, 5, 6].map(d => `<option value="${d}" ${s.flexi_day === d ? 'selected' : ''}>${C.DOW[d]}</option>`).join('')}</select></label>
       <label>Lunch window from<input id="g_lf" type="time" value="${t(s.lunch_from)}"></label><label>Lunch window to<input id="g_lt" type="time" value="${t(s.lunch_to)}"></label>
       <label>Attendance target %<input id="g_target" type="number" value="${s.attendance_target}"></label><label>Max GPS error for office staff (m)<input id="g_acc" type="number" value="${s.max_accuracy_m}"></label></div>
@@ -1860,7 +1908,7 @@ async function renameCo(old) {
   } catch (e) { toast(errMsg(e), true); }
 }
 async function saveSettings() {
-  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
+  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
     lunch_from: $('#g_lf').value, lunch_to: $('#g_lt').value, attendance_target: Number($('#g_target').value), max_accuracy_m: Number($('#g_acc').value),
     hr_whatsapp: $('#g_hrwa').value.trim() || null, al_cf_max: Number($('#g_cfmax').value), al_cf_until_month: Number($('#g_cfm').value), payroll_codes: Object.fromEntries([...document.querySelectorAll('.g_pc')].map(x => [x.dataset.k, x.value.trim().toUpperCase()])), work_days: [...document.querySelectorAll('.g_wd:checked')].map(x => Number(x.value)), optional_days: [...document.querySelectorAll('.g_od:checked')].map(x => Number(x.value)), updated_at: new Date().toISOString() };
   if (row.end_time <= row.start_time) return $('#g_err').innerHTML = '<div class="msg bad">End time must be after start time.</div>';
@@ -1877,7 +1925,7 @@ window.A = {
   loginMode: m => { S.loginMode = m; renderLogin(); },
   visitForm, saveVisit, ics: downloadIcs, calendar: o => { const v = S.followCache?.[o.id]; if (v) calendarModal(v, false); },
   recMonth: m => { S.recMonth = m; renderRecords(); }, recStaff: id => { S.recStaff = id; renderRecords(); },
-  orgChart, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, addCo, renameCo,
+  orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, addCo, renameCo,
   admin: k => { S.admin = k; renderAdminTab(); }, decide, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
   xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits,
   staffForm, saveStaff, resetLogin, toggleStaff, delStaff, leaveRecord: (id, y) => leaveRecord(id, y), addGrant, delGrant, xLeaveRecord, siteForm, sitePos, saveSite, toggleSite,
