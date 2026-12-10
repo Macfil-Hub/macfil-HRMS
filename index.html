@@ -625,7 +625,7 @@ async function renderTeam() {
       <div class="card list">${list.length ? list.map(r => `<div class="row top"><div><b>${esc(byId[r.staff_id]?.name || '?')}</b> · ${reqLabel(r)}
         <div class="small">${r.kind === 'CORRECTION' ? `Add ${ACT[r.corr_type]} at ${String(r.corr_time).slice(0, 5)} on ${dayLabel(r.date_from)}` : `${dayLabel(r.date_from)}${r.date_to !== r.date_from ? ' – ' + dayLabel(r.date_to) : ''} · ${r.days} working day${r.days == 1 ? '' : 's'}`}</div>
         <div class="muted small">${r.reason ? esc(r.reason) + ' · ' : ''}applied ${fmtDate(C.ymd(r.created_at))}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div>
-        ${corrInfo(r)}${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">${r.kind === 'CORRECTION' ? 'View proof' : 'View slip'}</button>` : r.kind === 'CORRECTION' ? '<span class="chip warn">no proof</span>' : ''}</div>
+        ${corrInfo(r)}${r.remark ? `<div><span class="chip warn">${esc(r.remark)}</span></div>` : ''}${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">${r.kind === 'CORRECTION' ? 'View proof' : 'View slip'}</button>` : r.kind === 'CORRECTION' ? '<span class="chip warn">no proof</span>' : ''}</div>
         ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>`);
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
@@ -868,7 +868,7 @@ async function renderHome() {
     ]);
     const yr = Number(today.slice(0, 4)), alB = alBalance(me, allReqs, yr), rlB = rlBalance(grants, allReqs.filter(r => r.kind === 'RL'));
     const mcUsed = allReqs.filter(r => r.kind === 'MC' && ['APPROVED', 'PENDING'].includes(r.status) && r.date_from.startsWith(String(yr))).reduce((a, r) => a + Number(r.days || 0), 0);
-    const balStrip = `<div class="balstrip" onclick="A.tab('leave')"><div><b>${alB.left}</b>AL left</div><div><b>${me.mc_days - mcUsed}</b>MC left</div>${rlB.granted ? `<div><b>${rlB.left}</b>RL left</div>` : ''}<div class="go">Leave ›</div></div>`;
+    const balStrip = `<div class="balstrip" onclick="A.tab('leave')"><div><b>${alB.left}</b>AL left</div><div><b>${mcFull(me, yr) - mcUsed}</b>MC left</div>${rlB.granted ? `<div><b>${rlB.left}</b>RL left</div>` : ''}<div class="go">Leave ›</div></div>`;
     const pinned = pins[0];
     S.todayLogs = logs;
     const last = logs.length ? logs[logs.length - 1].type : null;
@@ -1117,12 +1117,12 @@ async function renderRequests() {
     const rlAll = await q(sb.from('requests').select('*').eq('staff_id', S.me.id).eq('kind', 'RL'));
     const rl = rlBalance(grants, rlAll); S.rlLeft = rl.left;
     main(`<div class="title"><h2>Leave Status</h2></div>
-      <div class="tiles"><div class="tile ${b.left < 0 ? 'bad' : ''}"><span>Annual leave left ${year}</span><b>${b.left}</b><small>${S.me.annual_leave} this year${b.bf ? ` + ${b.bf} b/f ${b.expired ? `(${b.forfeited} expired ${fmtDate(b.deadline)})` : `(use by ${fmtDate(b.deadline)}, ${b.cfLeft} left)`}` : ''}</small></div>
-        <div class="tile"><span>MC used ${year}</span><b>${mc}</b><small>of ${S.me.mc_days} days</small></div>
+      <div class="tiles"><div class="tile ${b.left < 0 ? 'bad' : ''}"><span>Annual leave left ${year}</span><b>${b.left}</b><small>${alFull(S.me, year)} this year${b.bf ? ` + ${b.bf} b/f ${b.expired ? `(${b.forfeited} expired ${fmtDate(b.deadline)})` : `(use by ${fmtDate(b.deadline)}, ${b.cfLeft} left)`}` : ''}</small></div>
+        <div class="tile"><span>MC used ${year}</span><b>${mc}</b><small>of ${mcFull(S.me, year)} days</small></div>
         ${rl.granted ? `<div class="tile ${rl.left < 0 ? 'bad' : ''}"><span>Replacement leave left</span><b>${rl.left}</b><small>${rl.granted} given · ${rl.taken} taken</small></div>` : ''}</div>
       <div class="actions"><button class="btn primary" onclick="A.leaveForm()">Apply leave</button><button class="btn primary" onclick="A.leaveForm('MC')">Submit MC</button></div>
       <div class="card list">${reqs.length ? reqs.map(r => `<div class="row"><div><b>${reqLabel(r)}</b> ${statusChip(r.status)}
-        <div class="muted small">${r.kind === 'CORRECTION' ? `${ACT[r.corr_type]} ${String(r.corr_time).slice(0, 5)} on ${fmtDate(r.date_from)}` : `${fmtDate(r.date_from)}${r.date_to !== r.date_from ? ' – ' + fmtDate(r.date_to) : ''} · ${r.days} day${r.days == 1 ? '' : 's'}`}${r.reason ? ' · ' + esc(r.reason) : ''}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div></div>
+        <div class="muted small">${r.kind === 'CORRECTION' ? `${ACT[r.corr_type]} ${String(r.corr_time).slice(0, 5)} on ${fmtDate(r.date_from)}` : `${fmtDate(r.date_from)}${r.date_to !== r.date_from ? ' – ' + fmtDate(r.date_to) : ''} · ${r.days} day${r.days == 1 ? '' : 's'}`}${r.reason ? ' · ' + esc(r.reason) : ''}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div>${r.remark ? `<span class="chip warn">${esc(r.remark)}</span>` : ''}</div>
         ${r.status === 'PENDING' || (r.status === 'APPROVED' && r.decision_note === 'Auto-approved' && r.date_from > C.today()) ? `<button class="btn small" onclick="A.cancelReq(${r.id})">Cancel</button>` : ''}</div>`).join('') : '<p class="muted">No requests yet.</p>'}</div>`);
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
@@ -1133,6 +1133,7 @@ function leaveForm(kind = 'AL') {
   modal(kind === 'MC' ? 'Submit MC' : 'Apply leave', `
     <label>Type<select id="r_kind" onchange="A.leaveKind()">${LEAVE_KINDS.filter(k => !(k === 'ML' && S.me.gender === 'M') && !(k === 'PL' && S.me.gender === 'F')).map(k => `<option value="${k}" ${k === kind ? 'selected' : ''}>${KIND[k]}</option>`).join('')}</select></label>
     <div class="grid2"><label>From<input id="r_from" type="date" value="${t}" onchange="if($('#r_to').value<this.value)$('#r_to').value=this.value;A.leaveKind()"></label><label>To<input id="r_to" type="date" value="${t}" onchange="A.leaveKind()"></label></div>
+    <p id="r_calnote" class="muted small" hidden>This leave counts every calendar day, including rest days and public holidays (Handbook 3.9–3.14).</p>
     <label>Full or half day<select id="r_half" onchange="A.leaveKind()"><option value="">Full day</option><option value="AM">Half day AM – off in the morning, work ${halfSplit()}–${String(S.settings.end_time).slice(0, 5)}</option><option value="PM">Half day PM – off in the afternoon, work ${String(S.settings.start_time).slice(0, 5)}–${halfSplit()}</option></select></label>
     <div id="r_notice"></div>
     <label>Reason<input id="r_reason" maxlength="200"></label>
@@ -1142,9 +1143,18 @@ function leaveForm(kind = 'AL') {
 }
 // Annual leave balance with carry-forward: max al_cf_max days from last year, usable until end of al_cf_until_month
 // AL entitlement for a year, pro-rated by COMPLETED calendar months when the staff joined or left during that year
+// Handbook 3.7 / 3.8: AL and sick leave by years of service (counted at 1 January of that year).
+// A number typed for the person in Admin > Staff overrides this (e.g. a special contract).
+const tiers = (t, dflt) => { try { const a = typeof t === 'string' ? JSON.parse(t) : t; return Array.isArray(a) && a.length ? a : dflt; } catch { return dflt; } };
+function serviceYears(st, at) { if (!st.join_date) return 0; const j = new Date(st.join_date + 'T00:00:00Z'), d = new Date(at + 'T00:00:00Z'); let y = d.getUTCFullYear() - j.getUTCFullYear(); if (d.getUTCMonth() < j.getUTCMonth() || (d.getUTCMonth() === j.getUTCMonth() && d.getUTCDate() < j.getUTCDate())) y--; return Math.max(0, y); }
+function tierDays(t, years) { let v = t[0][1]; for (const [y, d] of t) if (years >= y) v = d; return v; }
+function alFull(st, year) { return st.annual_leave != null && st.annual_leave !== '' ? Number(st.annual_leave) : tierDays(tiers(S.settings.al_tiers, [[0, 12], [3, 16], [6, 18]]), serviceYears(st, `${year}-01-01`)); }
+function mcFull(st, year) { return st.mc_days != null && st.mc_days !== '' ? Number(st.mc_days) : tierDays(tiers(S.settings.mc_tiers, [[0, 14], [2, 18], [5, 22]]), serviceYears(st, `${year}-01-01`)); }
+function confirmDate(st) { if (st.confirm_date) return st.confirm_date; if (!st.join_date) return null; return shiftMonth(st.join_date.slice(0, 7), Number(S.settings.probation_months ?? 6)) + st.join_date.slice(7); }
 function alEntitled(st, year) {
-  const full = Number(st.annual_leave || 0), y0 = `${year}-01-01`, y1 = `${year}-12-31`;
-  const from = st.join_date && st.join_date > y0 ? st.join_date : y0, to = st.last_day && st.last_day < y1 ? st.last_day : y1;
+  // AL starts from confirmation (handbook 3.7), pro-rated for an incomplete year
+  const full = alFull(st, year), y0 = `${year}-01-01`, y1 = `${year}-12-31`, start = confirmDate(st);
+  const from = start && start > y0 ? start : y0, to = st.last_day && st.last_day < y1 ? st.last_day : y1;
   if (from === y0 && to === y1) return { ent: full, months: 12, prorated: false };
   let months = 0;
   for (let mo = 1; mo <= 12; mo++) {
@@ -1176,7 +1186,7 @@ function leaveCards(b, rl, used, year, thisYear) {
       <div><span>BF</span><b>${f(bf)}</b></div><div class="c"><span>Yearly Entitled</span><b>${f(ent)}</b></div><div class="r"><span>MTD Bal</span><b>${f(mtd)}</b></div></div></div>`;
   const alTaken = used('AL') + used('EL'), months = year < thisYear ? 12 : year > thisYear ? 0 : Number(C.today().slice(5, 7));
   const earned = Math.floor(b.ent * months / 12 * 2) / 2, mtd = earned + b.bf - alTaken;
-  const mc = Number(S.me.mc_days || 0), g = S.me.gender, co = (S.companyRows || []).find(c => c.name === S.me.company) || {};
+  const mc = mcFull(S.me, year), g = S.me.gender, co = (S.companyRows || []).find(c => c.name === S.me.company) || {};
   const st = Object.fromEntries(['lv_hl', 'lv_ml', 'lv_pl', 'lv_cl', 'lv_mal'].map(k => [k, co[k] ?? S.settings[k]])); st.pl_min_months = S.settings.pl_min_months;
   const lim = (k, e) => e == null || e === '' ? [null, null] : [Number(e), Number(e) - used(k)];
   return card('Annual Leave', alTaken, b.left, b.bf, b.ent, mtd)
@@ -1206,6 +1216,8 @@ function alNotice(from, to, half) {
 }
 function leaveKind() {
   const k = $('#r_kind').value; $('#r_attw').style.display = ['MC', 'HL'].includes(k) ? '' : 'none';
+  const cal = ['HL', 'ML', 'PL', 'CL', 'MAL'].includes(k); $('#r_half').disabled = cal; if (cal) $('#r_half').value = '';
+  $('#r_calnote') && ($('#r_calnote').hidden = !cal);
   const from = $('#r_from').value, to = $('#r_to').value, half = $('#r_half').value, box = $('#r_notice');
   if (half && to !== from) $('#r_to').value = from;
   if (k === 'RL' && from) {
@@ -1232,6 +1244,7 @@ async function submitLeave() {
     const r = await q(sb.rpc('submit_request', { p_kind: kind, p_from: from, p_to: to, p_half: half, p_reason: $('#r_reason').value, p_attachment: path, p_corr_type: null, p_corr_time: null, p_half_period: period || null }));
     S.tab = 'leave'; S.leaveView = 'status'; render();
     const msg = `Hi HR, ${S.me.name} applied for ${KIND[r?.kind || kind]}${r && r.from_al ? ' (applied as AL, late)' : ''}: ${fmtDate(from)}${to !== from ? ' – ' + fmtDate(to) : ''}${half ? ' (half day ' + period + ')' : ''}. Reason: ${reason || '-'}. Please check the Macfil Attendance app.`;
+    if (r && r.remark) alert(r.remark + '. HR will confirm the details with you.');
     if (r && r.auto) { closeModal(); return toast(r.from_al ? 'Approved automatically (counted as Emergency Leave). HR is notified.' : 'Approved automatically. HR is notified.'); }
     waModal(r && r.from_al ? 'Sent — counted as Emergency Leave' : 'Request sent ✓', 'HR', S.settings.hr_whatsapp, msg, 'Your request is in the app. HR will see it there.');
   } catch (e) { busy(b, false); err.innerHTML = `<div class="msg bad">${esc(errMsg(e))}</div>`; }
@@ -1753,7 +1766,7 @@ async function admStaff() {
       <button class="btn small" onclick="A.staffForm('${s.id}')">Edit</button></div></div>`).join('')}</div>`);
 }
 function staffForm(id) {
-  const s = S.staff.find(x => x.id === id) || { company: 'Macfil', staff_type: 'office', role: 'staff', annual_leave: 8, mc_days: 14, active: true, sort_order: 50 };
+  const s = S.staff.find(x => x.id === id) || { company: 'Macfil', staff_type: 'office', role: 'staff', annual_leave: null, mc_days: null, active: true, sort_order: 50 };
   const cos = S.companies?.length ? S.companies : [...new Set(S.staff.map(x => x.company))], depts = [...new Set(S.staff.map(x => x.dept))];
   modal(id ? 'Edit staff' : 'Add staff', `
     <div class="grid2"><label>Staff ID<input id="f_no" value="${esc(s.staff_no || '')}" ${s.user_id ? 'disabled' : ''} autocapitalize="characters" maxlength="20"></label>
@@ -1762,8 +1775,10 @@ function staffForm(id) {
       <label>Department<input id="f_dept" list="depts" value="${esc(s.dept || '')}"></label><datalist id="depts">${depts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <label>Type<select id="f_type"><option value="office" ${s.staff_type === 'office' ? 'selected' : ''}>Office</option><option value="driver" ${s.staff_type === 'driver' ? 'selected' : ''}>Driver</option><option value="field" ${s.staff_type === 'field' ? 'selected' : ''}>Field / Sales</option></select></label>
       <label>Role<select id="f_role" onchange="$('#f_mgr').hidden=this.value!=='hod'">${['staff', 'hod', 'hra', 'hr', 'boss'].filter(r => isHRManager() || ['staff', 'hod'].includes(r) || r === s.role).map(r => `<option value="${r}" ${s.role === r ? 'selected' : ''}>${{ staff: 'Staff', hod: 'Head of company (sees & approves own company)', hra: 'HR assistant (like HR, own leave needs approval)', hr: 'HR manager (all companies, full access)', boss: 'Boss (all companies, no clock-in)' }[r]}</option>`).join('')}</select></label><p class="muted small" style="grid-column:1/-1;margin:0 0 4px">Type – Office: clock in at the office only · Driver: in/out at the office, 8 hours a day · Field / Sales: anywhere, with visit reports</p>
-      <label>Annual leave / year<input id="f_al" type="number" step="0.5" value="${s.annual_leave}"></label>
-      <label>MC days / year<input id="f_mc" type="number" step="0.5" value="${s.mc_days}"></label>
+      <label>Annual leave / year<input id="f_al" type="number" step="0.5" value="${s.annual_leave ?? ''}" placeholder="auto: ${alFull({ ...s, annual_leave: null }, Number(C.today().slice(0, 4)))} (years of service)"></label>
+      <label>MC days / year<input id="f_mc" type="number" step="0.5" value="${s.mc_days ?? ''}" placeholder="auto: ${mcFull({ ...s, mc_days: null }, Number(C.today().slice(0, 4)))} (years of service)"></label>
+      <label>Confirmation date<input id="f_conf" type="date" value="${s.confirm_date || ''}"></label>
+      <p class="muted small" style="margin:auto 0 8px">AL / MC empty = automatic by years of service (Handbook 3.7, 3.8). Confirmation empty = join date + ${S.settings.probation_months ?? 6} months${s.join_date ? ' (' + fmtDate(confirmDate(s)) + ')' : ''}.</p>
       <label>Join date (optional)<input id="f_join" type="date" value="${s.join_date || ''}"></label>
       <label>Report order<input id="f_sort" type="number" value="${s.sort_order ?? 50}"></label>
       <label>SQL Payroll employee code (if different from Staff ID)<input id="f_pay" value="${esc(s.payroll_code || '')}" maxlength="30"></label>
@@ -1794,7 +1809,7 @@ function staffForm(id) {
 async function saveStaff(id) {
   const b = $('#f_btn'), err = $('#f_err');
   const row = { name: $('#f_name').value.trim(), company: $('#f_co').value.trim(), dept: $('#f_dept').value.trim(), staff_type: $('#f_type').value, role: $('#f_role').value,
-    annual_leave: Number($('#f_al').value), mc_days: Number($('#f_mc').value), gender: $('#f_gender').value || null, join_date: $('#f_join').value || null, sort_order: Number($('#f_sort').value) || 0, in_reports: $('#f_inrep').checked, payroll_code: $('#f_pay').value.trim() || null, al_bf: $('#f_bf').value === '' ? null : Number($('#f_bf').value), al_bf_year: Number($('#f_bfy').value) || null, last_day: $('#f_last').value || null, dob: $('#f_dob').value || null, phone: $('#f_phone').value.trim() || null, position: $('#f_pos').value.trim() || null, reports_to: $('#f_rep').value || null,
+    annual_leave: numOrNull('#f_al'), mc_days: numOrNull('#f_mc'), confirm_date: $('#f_conf').value || null, gender: $('#f_gender').value || null, join_date: $('#f_join').value || null, sort_order: Number($('#f_sort').value) || 0, in_reports: $('#f_inrep').checked, payroll_code: $('#f_pay').value.trim() || null, al_bf: $('#f_bf').value === '' ? null : Number($('#f_bf').value), al_bf_year: Number($('#f_bfy').value) || null, last_day: $('#f_last').value || null, dob: $('#f_dob').value || null, phone: $('#f_phone').value.trim() || null, position: $('#f_pos').value.trim() || null, reports_to: $('#f_rep').value || null,
     manage_companies: $('#f_role').value === 'hod' ? [...document.querySelectorAll('.f_mc:checked')].map(x => x.value) : null };
   if (row.role === 'hod' && !row.manage_companies.length) return err.innerHTML = '<div class="msg bad">Tick at least one company this head looks after.</div>';
   if (!$('#f_email').disabled) row.email = $('#f_email').value.trim().toLowerCase() || null;
@@ -1850,14 +1865,14 @@ async function leaveRecord(id, year) {
         ${st.join_date ? ' · joined ' + fmtDate(st.join_date) : ''}${st.last_day ? ` · <b>last working day ${fmtDate(st.last_day)}</b>` : ''}</p>
       <table>
         <tr><th>Annual leave ${year}</th><th></th></tr>
-        <tr><td>Entitled${e.prorated ? ` (pro-rated: ${e.months} of 12 months × ${st.annual_leave})` : ''}</td><td>${e.ent}</td></tr>
+        <tr><td>Entitled${e.prorated ? ` (pro-rated from confirmation: ${e.months} of 12 months × ${alFull(st, year)})` : ''}</td><td>${e.ent}</td></tr>
         <tr><td>Brought forward${b.bf ? ` (use by ${fmtDate(b.deadline)})` : ''}</td><td>${b.bf}${b.forfeited ? ` <span class="muted">(${b.forfeited} expired)</span>` : ''}</td></tr>
         <tr><td>Taken (AL + late-AL counted as EL, incl. pending)</td><td>${sum('AL') + yr.filter(r => r.from_al).reduce((a, r) => a + Number(r.days || 0), 0)}</td></tr>
         <tr><td><b>Balance${st.last_day ? ' at last working day' : ''}</b></td><td class="${b.left < 0 ? 'bad' : ''}"><b>${b.left}</b></td></tr>
         <tr><th>Replacement leave (all years)</th><th></th></tr>
         <tr><td>Given</td><td>${rl.granted}</td></tr><tr><td>Taken</td><td>${rl.taken}</td></tr><tr><td><b>Balance</b></td><td><b>${rl.left}</b></td></tr>
         <tr><th>Other leave ${year}</th><th></th></tr>
-        ${['EL', 'MC', 'HL', 'UL', 'ML', 'PL', 'CL', 'MAL'].map(k => `<tr><td>${KIND[k]}${k === 'MC' ? ` (entitled ${st.mc_days})` : ''}</td><td>${sum(k)}</td></tr>`).join('')}
+        ${['EL', 'MC', 'HL', 'UL', 'ML', 'PL', 'CL', 'MAL'].map(k => `<tr><td>${KIND[k]}${k === 'MC' ? ` (entitled ${mcFull(st, year)})` : ''}</td><td>${sum(k)}</td></tr>`).join('')}
       </table>
       ${isHR() ? `<h3 style="margin-top:14px">Give replacement leave</h3>
       <div class="grid4"><label>Day worked<input type="date" id="g_date" value="${C.today()}"></label><label>Days given<select id="g_days"><option>1</option><option>0.5</option><option>2</option></select></label>
@@ -1984,6 +1999,10 @@ function admSettings() {
     <h4 class="set-h">Annual leave carry forward</h4>
     <div class="grid2"><label>AL carry forward max (days)<input id="g_cfmax" type="number" step="0.5" value="${s.al_cf_max ?? 5}"></label>
       <label>Brought-forward AL must be used by end of<select id="g_cfm">${[1, 2, 3, 4, 5, 6].map(m => `<option value="${m}" ${(s.al_cf_until_month ?? 3) === m ? 'selected' : ''}>${new Date(Date.UTC(2026, m - 1, 15)).toLocaleString('en-GB', { month: 'long', timeZone: 'UTC' })}</option>`).join('')}</select></label></div>
+    <h4 class="set-h">Annual leave & sick leave by years of service</h4>
+    <p class="muted small">Write "years:days" separated by commas. Example "0:12, 3:16, 6:18" = less than 3 years 12 days, 3 to 6 years 16 days, 6 years or more 18 days (Handbook 3.7, 3.8). Used for everyone whose AL / MC box in Admin → Staff is empty.</p>
+    <div class="grid2"><label>Annual leave<input id="g_altiers" value="${fmtTiers(s.al_tiers, [[0, 12], [3, 16], [6, 18]])}"></label><label>Sick leave (MC)<input id="g_mctiers" value="${fmtTiers(s.mc_tiers, [[0, 14], [2, 18], [5, 22]])}"></label>
+      <label>Probation (months) – AL, bereavement and marriage leave start after this<input id="g_prob" type="number" min="0" value="${s.probation_months ?? 6}"></label></div>
     <h4 class="set-h">Other leave – days per year (group default)</h4>
     <p class="muted small">Empty = no limit (only "Taken" is shown). Maternity and paternity are per birth, counted in calendar days. A company can have its own numbers: Companies → Leave days.</p>
     <div class="grid2"><label>Hospitalisation (HL)<input id="g_lvhl" type="number" min="0" value="${s.lv_hl ?? ''}"></label><label>Compassionate (CL)<input id="g_lvcl" type="number" min="0" value="${s.lv_cl ?? ''}"></label>
@@ -2037,9 +2056,11 @@ async function renameCo(old) {
     await loadBasics(); admSettings(); toast('Renamed.');
   } catch (e) { toast(errMsg(e), true); }
 }
+const fmtTiers = (t, d) => tiers(t, d).map(([y, v]) => `${y}:${v}`).join(', ');
+const parseTiers = sel => { const t = $(sel).value.split(',').map(x => x.split(':').map(Number)).filter(([y, d]) => !isNaN(y) && !isNaN(d)).sort((a, b) => a[0] - b[0]); if (!t.length) throw new Error('Write the years:days list, e.g. 0:12, 3:16, 6:18'); return t; };
 const numOrNull = sel => { const v = $(sel).value.trim(); return v === '' ? null : Number(v); };
 async function saveSettings() {
-  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
+  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, al_tiers: parseTiers('#g_altiers'), mc_tiers: parseTiers('#g_mctiers'), probation_months: Number($('#g_prob').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
     lunch_from: $('#g_lf').value, lunch_to: $('#g_lt').value, attendance_target: Number($('#g_target').value), max_accuracy_m: Number($('#g_acc').value),
     hr_whatsapp: $('#g_hrwa').value.trim() || null, al_cf_max: Number($('#g_cfmax').value), al_cf_until_month: Number($('#g_cfm').value), payroll_codes: Object.fromEntries([...document.querySelectorAll('.g_pc')].map(x => [x.dataset.k, x.value.trim().toUpperCase()])), work_days: [...document.querySelectorAll('.g_wd:checked')].map(x => Number(x.value)), optional_days: [...document.querySelectorAll('.g_od:checked')].map(x => Number(x.value)), updated_at: new Date().toISOString() };
   if (row.end_time <= row.start_time) return $('#g_err').innerHTML = '<div class="msg bad">End time must be after start time.</div>';
