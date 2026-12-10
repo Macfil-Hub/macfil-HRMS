@@ -1128,7 +1128,7 @@ async function renderRequests() {
     const all = await q(sb.from('requests').select('*').eq('staff_id', S.me.id).gte('date_from', `${year - 1}-01-01`).order('created_at', { ascending: false }));
     const reqs = all.slice(0, 100);
     const mc = all.filter(r => r.kind === 'MC' && ['APPROVED', 'PENDING'].includes(r.status) && r.date_from.startsWith(year)).reduce((a, r) => a + Number(r.days || 0), 0);
-    const b = alBalance(S.me, all, Number(year)); S.alLeft = b.left;
+    const b = alBalance(S.me, all, Number(year)); S.alLeft = b.left; S.alReqs = all;
     const grants = await q(sb.from('leave_grants').select('*').eq('staff_id', S.me.id));
     const rlAll = await q(sb.from('requests').select('*').eq('staff_id', S.me.id).eq('kind', 'RL'));
     const rl = rlBalance(grants, rlAll); S.rlLeft = rl.left;
@@ -1146,6 +1146,8 @@ const reqLabel = r => `${KIND[r.kind]}${r.half_day ? ` (½ day ${r.half_period |
 const statusChip = s => `<span class="chip ${{ PENDING: 'warn', APPROVED: 'ok', REJECTED: 'bad', CANCELLED: '' }[s]}">${s.toLowerCase()}</span>`;
 function leaveForm(kind = 'AL') {
   const t = C.today();
+  // fresh copy of my leave, so the form can tell how much AL is earned so far
+  q(sb.from('requests').select('*').eq('staff_id', S.me.id).gte('date_from', `${Number(t.slice(0, 4)) - 1}-01-01`)).then(a => { S.alReqs = a || []; $('#r_kind') && leaveKind(); }).catch(() => {});
   modal(kind === 'MC' ? 'Submit MC' : 'Apply leave', `
     <label>Type<select id="r_kind" onchange="A.leaveKind()">${LEAVE_KINDS.filter(k => !(k === 'ML' && S.me.gender === 'M') && !(k === 'PL' && S.me.gender === 'F')).map(k => `<option value="${k}" ${k === kind ? 'selected' : ''}>${KIND[k]}</option>`).join('')}</select></label>
     <div class="grid2"><label>From<input id="r_from" type="date" value="${t}" onchange="if($('#r_to').value<this.value)$('#r_to').value=this.value;A.leaveKind()"></label><label>To<input id="r_to" type="date" value="${t}" onchange="A.leaveKind()"></label></div>
@@ -1167,10 +1169,11 @@ function tierDays(t, years) { let v = t[0][1]; for (const [y, d] of t) if (years
 function alFull(st, year) { return st.annual_leave != null && st.annual_leave !== '' ? Number(st.annual_leave) : tierDays(tiers(S.settings.al_tiers, [[0, 12], [3, 16], [6, 18]]), serviceYears(st, `${year}-01-01`)); }
 function mcFull(st, year) { return st.mc_days != null && st.mc_days !== '' ? Number(st.mc_days) : tierDays(tiers(S.settings.mc_tiers, [[0, 14], [2, 18], [5, 22]]), serviceYears(st, `${year}-01-01`)); }
 function confirmDate(st) { if (st.confirm_date) return st.confirm_date; if (!st.join_date) return null; return shiftMonth(st.join_date.slice(0, 7), Number(S.settings.probation_months ?? 6)) + st.join_date.slice(7); }
-function alEntitled(st, year) {
-  // AL starts from confirmation (handbook 3.7), pro-rated for an incomplete year
+function alEntitled(st, year, upto = 12) {
+  // AL starts from confirmation (handbook 3.7), pro-rated for an incomplete year; upto = earned through that month
   const full = alFull(st, year), y0 = `${year}-01-01`, y1 = `${year}-12-31`, start = confirmDate(st);
-  const from = start && start > y0 ? start : y0, to = st.last_day && st.last_day < y1 ? st.last_day : y1;
+  const ym = upto >= 12 ? y1 : C.addDays(`${year}-${String(upto + 1).padStart(2, '0')}-01`, -1);
+  const from = start && start > y0 ? start : y0, to = [y1, ym, st.last_day || y1].sort()[0];
   if (from === y0 && to === y1) return { ent: full, months: 12, prorated: false };
   let months = 0;
   for (let mo = 1; mo <= 12; mo++) {
@@ -1191,6 +1194,12 @@ function alBalance(st, reqs, year) {
   const cfUsed = Math.min(bf, used(year, deadline)), expired = C.today() > deadline;
   const cfLeft = expired ? 0 : bf - cfUsed, forfeited = expired ? bf - cfUsed : 0;
   return { ent, bf, deadline, cfUsed, cfLeft, forfeited, expired, left: ent - (used(year) - cfUsed) + cfLeft };
+}
+// Handbook 3.15/3.16: AL/EL can only use the AL earned up to that month (+ b/f); the rest becomes unpaid
+function alAvailOn(st, reqs, date) {
+  const y = Number(date.slice(0, 4)), b = alBalance(st, reqs, y);
+  const usedNet = b.ent + b.cfLeft - b.left;   // AL/EL taken this year, not counting b/f days
+  return alEntitled(st, y, Number(date.slice(5, 7))).ent - usedNet + (date <= b.deadline ? b.bf - b.cfUsed : 0);
 }
 // SQL HRMS style: one card per leave type with Taken / Bal / BF / Yearly Entitled / MTD Bal
 function leaveCards(b, rl, used, year, thisYear, medUsed = 0) {
@@ -1307,12 +1316,18 @@ function leaveKind() {
     box.innerHTML = S.rlLeft != null && d > S.rlLeft ? `<div class="msg warn">You have ${S.rlLeft} day${S.rlLeft === 1 ? '' : 's'} of replacement leave. HR has to give replacement leave first.</div>` : '';
     return;
   }
-  if (k !== 'AL' || !from) { box.innerHTML = ''; return; }
+  if (!['AL', 'EL'].includes(k) || !from) { box.innerHTML = ''; return; }
+  const unpaidMsg = days => {
+    if (!S.alReqs) return '';
+    const av = Math.max(0, alAvailOn(S.me, S.alReqs, from)), cover = half ? (av >= 0.5 ? 0.5 : 0) : Math.floor(av), extra = days - cover;
+    return extra > 0 ? `<div class="msg bad"><b>${extra} day${extra === 1 ? '' : 's'} will be Unpaid Leave.</b> You have earned ${av} day${av === 1 ? '' : 's'} of annual leave up to ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(from.slice(5, 7)) - 1]} ${from.slice(0, 4)} (about 1 day a month). ${cover ? `The first ${cover} day${cover === 1 ? '' : 's'} will be ${k === 'EL' ? 'EL' : 'AL'}, the rest unpaid.` : 'All of it will be unpaid.'}</div>` : '';
+  };
+  if (k === 'EL') { const d = half ? 0.5 : workDaysBetween(from, to || from); box.innerHTML = unpaidMsg(d); return; }
   const n = alNotice(from, half ? from : to, !!half);
   box.innerHTML = n.late
     ? `<div class="msg bad"><b>This will be counted as Emergency Leave (EL).</b> Annual leave of ${n.need === 7 ? '3 days or more' : 'up to 2 days'} must be applied ${n.need} days in advance; this is only ${Math.max(0, n.notice)} day${n.notice === 1 ? '' : 's'} ahead. EL counts against the ${S.settings.attendance_target}% monthly attendance.</div>`
     : `<div class="msg ok">${n.days} day${n.days === 1 ? '' : 's'} of annual leave · ${n.notice} days' notice (needs ${n.need}) ✓</div>`;
-  if (S.alLeft != null && n.days > S.alLeft) box.innerHTML += `<div class="msg warn">You only have ${S.alLeft} day${S.alLeft === 1 ? '' : 's'} of annual leave left.</div>`;
+  box.innerHTML += unpaidMsg(n.days);
 }
 async function submitLeave() {
   const b = $('#r_btn'), err = $('#r_err'); const kind = $('#r_kind').value, from = $('#r_from').value, period = $('#r_half').value, half = !!period, to = half ? from : $('#r_to').value, reason = $('#r_reason').value;
@@ -1325,8 +1340,9 @@ async function submitLeave() {
     if (f) { if (f.type === 'application/pdf') path = await uploadFile(f, 'pdf', 'application/pdf'); else path = await uploadFile(await compressPhoto(f)); }
     const r = await q(sb.rpc('submit_request', { p_kind: kind, p_from: from, p_to: to, p_half: half, p_reason: $('#r_reason').value, p_attachment: path, p_corr_type: null, p_corr_time: null, p_half_period: period || null }));
     S.tab = 'leave'; S.leaveView = 'status'; render();
-    const msg = `Hi HR, ${S.me.name} applied for ${KIND[r?.kind || kind]}${r && r.from_al ? ' (applied as AL, late)' : ''}: ${fmtDate(from)}${to !== from ? ' – ' + fmtDate(to) : ''}${half ? ' (half day ' + period + ')' : ''}. Reason: ${reason || '-'}. Please check the Macfil Attendance app.`;
-    if (r && r.remark) alert(r.remark + '. HR will confirm the details with you.');
+    const msg = `Hi HR, ${S.me.name} applied for ${KIND[r?.kind || kind]}${r && r.from_al ? ' (applied as AL, late)' : ''}${r && r.unpaid_days > 0 ? ` — ${r.unpaid_days} day(s) UNPAID (not enough AL earned)` : ''}: ${fmtDate(from)}${to !== from ? ' – ' + fmtDate(to) : ''}${half ? ' (half day ' + period + ')' : ''}. Reason: ${reason || '-'}. Please check the Macfil Attendance app.`;
+    if (r && r.unpaid_days > 0) alert(`${r.unpaid_days} day${r.unpaid_days == 1 ? '' : 's'} will be Unpaid Leave — you have not earned enough annual leave yet (about 1 day a month). HR can see this.`);
+    else if (r && r.remark) alert(r.remark + '. HR will confirm the details with you.');
     if (r && r.auto) { closeModal(); return toast(r.from_al ? 'Approved automatically (counted as Emergency Leave). HR is notified.' : 'Approved automatically. HR is notified.'); }
     waModal(r && r.from_al ? 'Sent — counted as Emergency Leave' : 'Request sent ✓', 'HR', S.settings.hr_whatsapp, msg, 'Your request is in the app. HR will see it there.');
   } catch (e) { busy(b, false); err.innerHTML = `<div class="msg bad">${esc(errMsg(e))}</div>`; }
