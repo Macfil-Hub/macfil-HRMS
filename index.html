@@ -107,6 +107,35 @@ details.hb{border:1px solid #e3e8ef;border-radius:10px;padding:8px 10px;margin:6
 .ot-av{width:38px;height:38px;border-radius:50%;background:#2a4f7a;color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto 5px}
 .ot-rest{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:4px 0 8px}.zoombar{display:flex;gap:6px;justify-content:flex-end;margin:4px 0}
 @media print{.ot-wrap{max-height:none;overflow:visible;border:0}.zoombar{display:none!important}@page{size:landscape}}
+.cal-tabs{display:flex;border-bottom:1px solid #e3e8ef;margin-bottom:10px}.cal-tabs button{flex:1;background:none;border:0;padding:10px;font-size:15px;color:#7a8799;border-bottom:3px solid transparent;cursor:pointer}
+.cal-tabs button.on{color:#2a4f7a;font-weight:700;border-bottom-color:#2a4f7a}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:8px;text-align:center}.cal-h{font-size:12px;color:#7a8799;padding:4px 0}
+.cal-d{position:relative;background:none;border:2px solid transparent;border-radius:10px;padding:8px 0 12px;font-size:15px;color:#1d2b3a;cursor:pointer;min-width:0}
+.cal-d.today{font-weight:700;color:#2a4f7a}.cal-d.sel{border-color:#2a4f7a;background:#eef4fb}.cal-d.hol{color:#c0392b}
+.cal-d i{position:absolute;left:50%;bottom:4px;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:#2a4f7a}
+.cal-day{font-weight:700;margin:12px 2px 6px}.bad-t{color:#c0392b}
+.cal-grp{border:1px solid #c9d6e6;border-radius:12px;overflow:hidden;margin:8px 0;background:#fff}.cal-grp summary{background:#2a4f7a;color:#fff;padding:10px 14px;font-weight:600;cursor:pointer}
+.cal-grp summary span{float:right;background:rgba(255,255,255,.25);border-radius:10px;padding:0 8px;font-size:12px}
+.cal-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid #eef1f5}.cal-row:first-of-type{border-top:0}
+.cal-when{width:74px;flex:none;font-size:12px;color:#5b6b7f;text-align:center;border-right:1px solid #e3e8ef;padding-right:8px}.cal-who{flex:1;min-width:0}.cal-kind{font-weight:700;color:#2a4f7a}
+/* ---- alignment fixes (iPhone Safari + desktop) ---- */
+input,select,textarea{min-width:0;max-width:100%;font-size:16px}
+input:not([type=checkbox]):not([type=radio]):not([type=file]),select{height:46px;line-height:normal}
+input[type=file]{padding:8px;font-size:14px}
+input[type=date],input[type=time],input[type=month]{-webkit-appearance:none;appearance:none;text-align:left;width:100%}
+input::-webkit-date-and-time-value{text-align:left;margin:0}
+input::-webkit-datetime-edit{padding:0}
+select{-webkit-appearance:none;appearance:none;padding-right:34px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%236b7a8c' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 12px center}
+.grid2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.grid4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:600px){.grid4{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.grid2>*,.grid4>*{min-width:0}
+.grid2,.grid4{align-items:end}
+.grid2>.btn,.grid4>.btn{margin:8px 0;height:46px;margin-top:auto}
+label.check{display:flex;align-items:center;gap:8px;height:auto}
+.top-in{display:flex;align-items:center;gap:6px;max-width:560px;margin:0 auto;width:100%}.top-in.wide{max-width:1080px}
+header.top{padding:8px 14px}.wrap.wide{max-width:1080px}.nowrap{white-space:nowrap;flex:none}
+#vlist>.row b{min-width:0}
 </style>
 </head>
 <body>
@@ -404,11 +433,11 @@ function gpsText() {
 function updateGpsLine() { const el = $('#gps'); if (el) el.innerHTML = gpsText(); }
 
 /* ---------- photos ---------- */
-async function compressPhoto(file, stamp) {
+async function compressPhoto(file, stamp, max = 1024, quality = 0.72) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Could not read the photo.')); i.src = url; });
-    const max = 1024, k = Math.min(1, max / Math.max(img.width, img.height));
+    const k = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
     if (stamp) { // date/time/name stamp on the photo
@@ -417,7 +446,7 @@ async function compressPhoto(file, stamp) {
       g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, c.height - h, c.width, h);
       g.fillStyle = '#fff'; lines.forEach((l, i) => g.fillText(l, 10, c.height - h + 6 + fs + i * (fs + 6)));
     }
-    return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.72));
+    return await new Promise(res => c.toBlob(res, 'image/jpeg', quality));
   } finally { URL.revokeObjectURL(url); }
 }
 async function uploadFile(blob, ext = 'jpg', type = 'image/jpeg') {
@@ -511,9 +540,9 @@ function render() {
   if (!tabs.some(t => t[0] === S.tab)) S.tab = tabs[0][0];
   const title = tabs.find(t => t[0] === S.tab)[1];
   const wide = ['report', 'overview', 'admin'].includes(S.tab) || (S.tab === 'sales' && canViewAll() && S.me.staff_type !== 'field') || (S.tab === 'leave' && S.leaveView === 'team');
-  $('#app').innerHTML = `<header class="top"><b>${esc(title)}</b><span class="grow"></span>
+  $('#app').innerHTML = `<header class="top"><div class="top-in ${wide ? 'wide' : ''}"><b>${esc(title)}</b><span class="grow"></span>
       <button class="icon bell" onclick="A.bell()" aria-label="Notifications">🔔<span class="badge" id="bellc" hidden></span></button>
-      <button class="avatar sm" onclick="A.profile()" aria-label="Profile">${esc(S.me.name.slice(0, 1))}</button></header>
+      <button class="avatar sm" onclick="A.profile()" aria-label="Profile">${esc(S.me.name.slice(0, 1))}</button></div></header>
     <main id="main" class="wrap ${wide ? 'wide' : ''}"></main>
     <nav class="tabs">${tabs.map(([k, l, i]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="A.tab('${k}')"><span>${i}</span>${l}</button>`).join('')}</nav>`;
   ({ tms: renderTMS, leave: renderLeaveTab, report: renderReportTab, sales: renderSalesTab, overview: renderOverview, admin: renderAdminTab })[S.tab]();
@@ -600,23 +629,55 @@ async function renderTeam() {
 
 /* Calendar: public holidays, who is on leave, birthdays */
 async function renderCalendar() {
-  const m = S.calMonth || curMonth(), days = C.monthDays(m);
+  const m = S.calMonth || curMonth(), days = C.monthDays(m), tab = S.calTab || 'leave', who = S.calWho || 'team';
+  if (!S.calDay || S.calDay.slice(0, 7) !== m) S.calDay = C.today().slice(0, 7) === m ? C.today() : days[0];
+  const sel = S.calDay;
   main('<div class="card muted">Loading…</div>');
   try {
     const cal = await q(sb.rpc('calendar_month', { p_from: days[0], p_to: days[days.length - 1] }));
+    let mine = [];
+    if (tab === 'leave' && who === 'me') mine = await q(sb.from('requests').select('*').eq('staff_id', S.me.id).neq('kind', 'CORRECTION').in('status', ['PENDING', 'APPROVED']).lte('date_from', days[days.length - 1]).gte('date_to', days[0]));
     const hol = Object.fromEntries(S.holidays.map(h => [h.date, h.name]));
-    const rows = days.map(d => {
-      const ev = [];
-      if (hol[d]) ev.push(`<span class="chip bad">🎌 ${esc(hol[d])}</span>`);
-      for (const l of cal.leaves || []) if (d >= l.date_from && d <= l.date_to && C.dayType(d, S.settings, S.hol) === 'work')
-        ev.push(`<span class="chip info">🌴 ${esc(l.name)}${l.company && l.company !== S.me.company ? ' (' + esc(l.company) + ')' : ''}${l.kind !== 'Leave' ? ' · ' + l.kind : ''}${l.half_day ? ' ½' + (l.half_period || '') : ''}</span>`);
-      for (const b of cal.birthdays || []) if (b.md === d.slice(5)) ev.push(`<span class="chip warn">🎂 ${esc(b.name)}${b.company && b.company !== S.me.company ? ' (' + esc(b.company) + ')' : ''}</span>`);
-      return ev.length ? `<div class="row top ${d === C.today() ? 'today' : ''}"><b class="dcol">${C.DOW[C.isoDow(d)]} ${d.slice(8)}</b><div class="chips left">${ev.join(' ')}</div></div>` : '';
-    }).join('');
-    main(`<div class="title"><h2>Calendar</h2>${monthPicker(m, 'A.calMonth').replace(`disabled aria-label="Next month"`, 'aria-label="Next month"')}</div>
-      <div class="card list">${rows || '<p class="muted">Nothing this month.</p>'}</div>`);
+    const work = d => C.dayType(d, S.settings, S.hol) === 'work';
+    const leaves = who === 'me'
+      ? mine.map(r => ({ ...r, name: S.me.name, dept: S.me.dept, mine: true }))
+      : (cal.leaves || []);
+    const onDay = d => leaves.filter(l => d >= l.date_from && d <= l.date_to && work(d));
+    const bdays = d => (cal.birthdays || []).filter(b => b.md === d.slice(5));
+    const hasDot = d => tab === 'leave' ? onDay(d).length > 0 : bdays(d).length > 0;
+    // month grid (Sun first, like SQL HRMS)
+    const lead = new Date(days[0] + 'T00:00:00Z').getUTCDay();
+    const cells = Array(lead).fill('<div></div>').concat(days.map(d => `<button class="cal-d ${d === sel ? 'sel' : ''} ${d === C.today() ? 'today' : ''} ${hol[d] ? 'hol' : ''}" onclick="A.calPick('${d}')">${Number(d.slice(8))}${hasDot(d) ? '<i></i>' : ''}</button>`));
+    const grid = `<div class="cal-grid">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => `<div class="cal-h">${x}</div>`).join('')}${cells.join('')}</div>`;
+    const t5 = x => String(x || '').slice(0, 5), split = t5(S.settings.half_split || '12:30');
+    const when = l => !l.half_day ? 'Full Day' : (l.half_period === 'PM' ? `${split} - ${t5(S.settings.end_time)}` : `${t5(S.settings.start_time)} - ${split}`);
+    const fmtD = d => `${C.DOW[C.isoDow(d)]} ${d.slice(8)}/${d.slice(5, 7)}`;
+    let body = '';
+    if (tab === 'leave') {
+      const qtxt = (S.calQ || '').toLowerCase();
+      const list = onDay(sel).filter(l => !qtxt || l.name.toLowerCase().includes(qtxt));
+      const groups = [...new Set(list.map(l => l.dept || 'Other'))];
+      const row = l => `<div class="cal-row"><div class="cal-when">${when(l)}</div><div class="cal-who"><b>${esc(l.name)}</b>${l.company && l.company !== S.me.company ? ` <span class="muted small">(${esc(l.company)})</span>` : ''}
+        ${l.reason ? `<div class="muted small">${esc(l.reason)}</div>` : ''}${l.status === 'PENDING' ? '<div><span class="chip warn">waiting approval</span></div>' : ''}</div><div class="cal-kind">${l.kind === 'Leave' ? '🌴' : esc(l.kind)}</div></div>`;
+      body = `${seg([['me', 'Me'], ['team', 'Team']], who, 'A.calWho')}
+        ${who === 'team' ? `<input id="cal_q" type="search" placeholder="🔍 Search employee" value="${esc(S.calQ || '')}" oninput="A.calSearch(this.value)">` : ''}
+        <div class="cal-day">${fmtD(sel)}${hol[sel] ? ` · <span class="bad-t">🎌 ${esc(hol[sel])}</span>` : ''}</div>
+        ${!work(sel) && !hol[sel] ? '<p class="muted">Rest day.</p>' : list.length ? groups.map(g => `<details class="cal-grp" open><summary>${esc(g)} <span>${list.filter(l => (l.dept || 'Other') === g).length}</span></summary>${list.filter(l => (l.dept || 'Other') === g).map(row).join('')}</details>`).join('')
+          : `<p class="muted">${who === 'me' ? 'You are not on leave this day.' : 'Nobody on leave this day.'}</p>`}`;
+    } else {
+      const month = (cal.birthdays || []).filter(b => b.md.slice(0, 2) === m.slice(5));
+      body = `<div class="cal-day">🎂 Birthdays in ${new Date(m + '-01T00:00:00Z').toLocaleString('en', { month: 'long', timeZone: 'UTC' })}</div>
+        ${month.length ? `<div class="card list">${month.map(b => `<div class="row ${b.md === sel.slice(5) ? 'today' : ''}"><div><b>${esc(b.name)}</b><div class="muted small">${esc(b.dept || '')}${b.company && b.company !== S.me.company ? ' · ' + esc(b.company) : ''}</div></div><span class="chip warn">${Number(b.md.slice(3))}/${Number(b.md.slice(0, 2))}</span></div>`).join('')}</div>` : '<p class="muted">No birthdays this month.</p>'}`;
+    }
+    main(`<div class="cal-tabs"><button class="${tab === 'bday' ? 'on' : ''}" onclick="A.calTab('bday')">🎂 Birthday</button><button class="${tab === 'leave' ? 'on' : ''}" onclick="A.calTab('leave')">🌴 Leave</button></div>
+      <div class="card">${monthPicker(m, 'A.calMonth').replace(`disabled aria-label="Next month"`, 'aria-label="Next month"')}${grid}</div>${body}`);
+    if (S.calFocus) { const i = $('#cal_q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } S.calFocus = false; }
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
+function calPick(d) { S.calDay = d; renderCalendar(); }
+function calTab(t) { S.calTab = t; renderCalendar(); }
+function calWho(w) { S.calWho = w; renderCalendar(); }
+let calT; function calSearch(v) { S.calQ = v; clearTimeout(calT); calT = setTimeout(() => { S.calFocus = true; renderCalendar(); }, 250); }
 
 /* ---------- REPORT ---------- */
 function renderReportTab() {
@@ -908,7 +969,7 @@ async function pickPhoto(prefix) {
     return toast('Please take a NEW photo with the camera now. Old photos from the gallery are not accepted.', true);
   try {
     const stamp = `${S.me.name} · ${dayLabel(C.today())} ${C.hm(C.minOfDay(Date.now()))}`;
-    S.photoBlob = await compressPhoto(f, stamp);
+    S.photoBlob = await compressPhoto(f, stamp, stamp ? 640 : 1024, stamp ? 0.6 : 0.72);   // clock selfies smaller to save storage
     const u = URL.createObjectURL(S.photoBlob);
     $(`#${prefix}_pick`).innerHTML = `<img src="${u}" alt="photo"><input type="file" accept="image/*" capture="${prefix === 'c' ? 'user' : 'environment'}" id="${prefix}_file" hidden onchange="A.pickPhoto('${prefix}')">`;
   } catch (e) { toast(e.message, true); }
@@ -1632,7 +1693,7 @@ async function admVisits(range) {
     const byId = Object.fromEntries(S.staff.map(s => [s.id, s]));
     const per = {}; v.forEach(x => per[x.staff_id] = (per[x.staff_id] || 0) + 1);
     $('#vlist').className = 'card';
-    $('#vlist').innerHTML = `<div class="row"><b>${v.length} visits · ${fmtDate(range.from)} – ${fmtDate(range.to)}</b><button class="btn primary" onclick="A.xVisits()">⬇ Excel</button></div>
+    $('#vlist').innerHTML = `<div class="row"><b>${v.length} visits · ${fmtDate(range.from)} – ${fmtDate(range.to)}</b><button class="btn primary nowrap" onclick="A.xVisits()">⬇ Excel</button></div>
       <p class="muted small">${Object.entries(per).map(([id, n]) => `${esc(byId[id]?.name)} ${n}`).join(' · ')}</p>
       ${v.length ? `<table><tr><th>Date</th><th>Sales</th><th>Customer</th><th>Discussion</th><th>Next action</th><th></th></tr>${v.map(x => `<tr><td>${fmtDate(x.work_date)}<br><span class="muted">${fmtTime(x.at)}</span></td><td>${esc(byId[x.staff_id]?.name)}</td>
         <td><b>${esc(x.customer)}</b>${x.contact_person ? '<br>' + esc(x.contact_person) : ''}</td><td>${esc(x.discussion)}</td><td>${esc(x.next_action || '')}${x.next_action_at ? '<br><span class="muted">' + fmtDate(C.ymd(x.next_action_at)) + ' ' + fmtTime(x.next_action_at) + '</span>' : ''}</td>
@@ -1671,8 +1732,8 @@ function staffForm(id) {
       <label>Name<input id="f_name" value="${esc(s.name || '')}" maxlength="80"></label>
       <label>Company<select id="f_co">${cos.map(c => `<option ${s.company === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <label>Department<input id="f_dept" list="depts" value="${esc(s.dept || '')}"></label><datalist id="depts">${depts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-      <label>Type<select id="f_type"><option value="office" ${s.staff_type === 'office' ? 'selected' : ''}>Office (must be inside office)</option><option value="driver" ${s.staff_type === 'driver' ? 'selected' : ''}>Driver (clock in/out at office, early start counts, OT by hours)</option><option value="field" ${s.staff_type === 'field' ? 'selected' : ''}>Field / Sales (anywhere + visit reports)</option></select></label>
-      <label>Role<select id="f_role" onchange="$('#f_mgr').hidden=this.value!=='hod'">${['staff', 'hod', 'hra', 'hr', 'boss'].filter(r => isHRManager() || ['staff', 'hod'].includes(r) || r === s.role).map(r => `<option value="${r}" ${s.role === r ? 'selected' : ''}>${{ staff: 'Staff', hod: 'Head of company (sees & approves own company)', hra: 'HR assistant (like HR, own leave needs approval)', hr: 'HR manager (all companies, full access)', boss: 'Boss (all companies, no clock-in)' }[r]}</option>`).join('')}</select></label>
+      <label>Type<select id="f_type"><option value="office" ${s.staff_type === 'office' ? 'selected' : ''}>Office</option><option value="driver" ${s.staff_type === 'driver' ? 'selected' : ''}>Driver</option><option value="field" ${s.staff_type === 'field' ? 'selected' : ''}>Field / Sales</option></select></label>
+      <label>Role<select id="f_role" onchange="$('#f_mgr').hidden=this.value!=='hod'">${['staff', 'hod', 'hra', 'hr', 'boss'].filter(r => isHRManager() || ['staff', 'hod'].includes(r) || r === s.role).map(r => `<option value="${r}" ${s.role === r ? 'selected' : ''}>${{ staff: 'Staff', hod: 'Head of company (sees & approves own company)', hra: 'HR assistant (like HR, own leave needs approval)', hr: 'HR manager (all companies, full access)', boss: 'Boss (all companies, no clock-in)' }[r]}</option>`).join('')}</select></label><p class="muted small" style="grid-column:1/-1;margin:0 0 4px">Type – Office: clock in at the office only · Driver: in/out at the office, 8 hours a day · Field / Sales: anywhere, with visit reports</p>
       <label>Annual leave / year<input id="f_al" type="number" step="0.5" value="${s.annual_leave}"></label>
       <label>MC days / year<input id="f_mc" type="number" step="0.5" value="${s.mc_days}"></label>
       <label>Join date (optional)<input id="f_join" type="date" value="${s.join_date || ''}"></label>
@@ -1870,8 +1931,10 @@ function admSettings() {
   adm(`<div class="title"><h2>Settings</h2></div>
     <div class="card"><h3>Companies</h3>
       ${(S.companies || []).map(c => `<div class="row"><b>${esc(c)}</b><span class="muted small">${S.staff.filter(x => x.company === c && x.active).length} staff</span><button class="btn small" onclick="A.renameCo(${esc(JSON.stringify(c))})">Rename</button></div>`).join('')}
-      <div class="row"><input id="co_new" placeholder="New company name" maxlength="60"><button class="btn primary" onclick="A.addCo()">＋ Add company</button></div>
+      <div class="row"><input id="co_new" placeholder="New company name" maxlength="60"><button class="btn primary nowrap" onclick="A.addCo()">＋ Add</button></div>
       <p class="muted small">To add staff, go to Admin → Staff → Add staff and choose the company.</p></div>
+    ${isHRManager() ? `<div class="card"><h3>Storage (free plan: 1 GB)</h3><p class="muted small">Clock-in selfies use most of the space. Delete selfies older than the months below. Visit photos, MC slips and forgot-to-clock proofs are kept. Attendance times are not affected.</p>
+      <div class="row"><label style="margin:0;flex:1">Older than (months)<input id="sel_m" type="number" min="3" max="24" value="6"></label><button class="btn nowrap" style="margin-top:20px" onclick="A.cleanSelfies()">🗑 Delete old selfies</button></div></div>` : ''}
     <div class="card"><h3>Work rules</h3>
     <div class="grid2"><label>Start work<input id="g_start" type="time" value="${t(s.start_time)}"></label><label>End work (Mon–Fri)<input id="g_end" type="time" value="${t(s.end_time)}"></label>
       <label>Saturday normal hours (beyond = OT)<input id="g_satn" type="number" step="0.5" value="${(s.sat_normal_min ?? 240) / 60}"></label>
@@ -1892,6 +1955,20 @@ function admSettings() {
     <p class="small"><b>SQL Payroll codes</b> — must match the overtime and leave codes set up in SQL Payroll</p>
     <div class="grid4">${[['ot_weekday', 'OT weekday (hours)'], ['ot_sat', 'OT Saturday (hours)'], ['ot_rest_half', 'Sunday ≤ half day'], ['ot_rest_full', 'Sunday ≤ full day'], ['ot_rest', 'Sunday extra hours'], ['ot_ph_day', 'Public holiday (day)'], ['ot_ph', 'Public holiday extra hours'], ...LEAVE_KINDS.map(k => [k, KIND[k] + (k === 'EL' ? ' (exported as)' : '')])].map(([k, l]) => `<label>${l}<input class="g_pc" data-k="${k}" value="${esc(payCodes()[k])}" maxlength="20"></label>`).join('')}</div>
     <div id="g_err"></div><button class="btn primary big full" onclick="A.saveSettings()">Save settings</button></div>`);
+}
+async function cleanSelfies() {
+  const m = Math.max(3, Number($('#sel_m').value) || 6), before = shiftMonth(C.today().slice(0, 7), -m) + '-01';
+  if (!confirm(`Delete clock-in selfies from before ${fmtDate(before)}? This cannot be undone.`)) return;
+  let total = 0;
+  try {
+    for (;;) {
+      const paths = await q(sb.rpc('old_selfies', { p_before: before })); if (!paths.length) break;
+      for (let i = 0; i < paths.length; i += 100) { const { error } = await sb.storage.from('photos').remove(paths.slice(i, i + 100)); if (error) throw new Error(error.message); }
+      total += await q(sb.rpc('clear_selfies', { p_paths: paths }));
+      toast(`Deleted ${total} photos…`);
+    }
+    toast(total ? `Done. ${total} old selfies deleted.` : 'No selfies older than that.');
+  } catch (e) { toast(errMsg(e), true); }
 }
 async function addCo() {
   const n = $('#co_new').value.trim(); if (!n) return toast('Type the company name.', true);
@@ -1925,7 +2002,7 @@ window.A = {
   loginMode: m => { S.loginMode = m; renderLogin(); },
   visitForm, saveVisit, ics: downloadIcs, calendar: o => { const v = S.followCache?.[o.id]; if (v) calendarModal(v, false); },
   recMonth: m => { S.recMonth = m; renderRecords(); }, recStaff: id => { S.recStaff = id; renderRecords(); },
-  orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, addCo, renameCo,
+  calPick, calTab, calWho, calSearch, orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, cleanSelfies, addCo, renameCo,
   admin: k => { S.admin = k; renderAdminTab(); }, decide, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
   xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits,
   staffForm, saveStaff, resetLogin, toggleStaff, delStaff, leaveRecord: (id, y) => leaveRecord(id, y), addGrant, delGrant, xLeaveRecord, siteForm, sitePos, saveSite, toggleSite,
