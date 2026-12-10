@@ -142,6 +142,7 @@ header.top{padding:8px 14px}.wrap.wide{max-width:1080px}.nowrap{white-space:nowr
 .lc-grid .r{text-align:right}.lc-grid .c{text-align:center}.lc-grid .track{height:10px;margin:0}
 .set-h{margin:18px 0 2px;padding-top:12px;border-top:1px solid #eef1f5;font-size:15px;color:#2a4f7a}.card>h3+.set-h{border-top:0;padding-top:0;margin-top:6px}
 label.check.set-check{height:46px;margin:8px 0;align-self:end}
+.co-grp .list{padding:0 12px}.co-grp .row{border-top:1px solid #eef1f5}.co-grp .row:first-child{border-top:0}
 </style>
 </head>
 <body>
@@ -572,13 +573,17 @@ async function renderLeaveTab() {
   if (v === 'status') { shell(`<button class="btn small" onclick="A.leaveView('home')">‹ Leave</button><div id="sub"></div>`); return renderRequests(); }
   if (v === 'calendar') { shell(`<button class="btn small" onclick="A.leaveView('home')">‹ Leave</button><div id="sub"></div>`); return renderCalendar(); }
   if (v === 'team') { shell(`<button class="btn small" onclick="A.leaveView('home')">‹ Leave</button><div id="sub"></div>`); return renderTeam(); }
+  if (v === 'medical') { shell(`<button class="btn small" onclick="A.leaveView('home')">‹ Leave</button><div id="sub"></div>`); return renderMedical(); }
   shell('<div id="sub"><div class="card muted">Loading…</div></div>');
   try {
     const thisYear = Number(C.today().slice(0, 4)), year = S.lsYear || thisYear, boss = S.me.role === 'boss';
-    const [all, grants, pend] = await Promise.all([
+    const [all, grants, pend, pendMed, myMed] = await Promise.all([
       boss ? [] : q(sb.from('requests').select('*').eq('staff_id', S.me.id).gte('date_from', `${Math.min(year, thisYear) - 1}-01-01`).order('date_from')),
       boss ? [] : q(sb.from('leave_grants').select('*').eq('staff_id', S.me.id)),
-      canViewAll() ? q(sb.from('requests').select('id').eq('status', 'PENDING')) : []]);
+      canViewAll() ? q(sb.from('requests').select('id').eq('status', 'PENDING')) : [],
+      canViewAll() ? q(sb.from('medical_claims').select('id,staff_id').eq('status', 'PENDING')).catch(() => []) : [],
+      boss ? [] : q(sb.from('medical_claims').select('amount,status,visit_date').eq('staff_id', S.me.id).in('status', ['PENDING', 'APPROVED'])).catch(() => [])]);
+    const medUsed = myMed.filter(c => c.visit_date.startsWith(String(year))).reduce((a, c) => a + Number(c.amount), 0);
     const mine = all.filter(r => r.kind !== 'CORRECTION' && r.date_from.startsWith(String(year)));
     const n = st => mine.filter(r => r.status === st).length;
     const upcoming = all.filter(r => r.kind !== 'CORRECTION' && ['APPROVED', 'PENDING'].includes(r.status) && r.date_to >= C.today()).sort((a, b) => a.date_from.localeCompare(b.date_from))[0];
@@ -589,7 +594,8 @@ async function renderLeaveTab() {
       <div class="track"><div class="fill" style="width:${total > 0 ? Math.max(0, Math.min(100, left / total * 100)) : 0}%"></div></div></div>`;
     const days = upcoming ? Math.round((new Date(upcoming.date_from + 'T00:00:00Z') - new Date(C.today() + 'T00:00:00Z')) / 864e5) : 0;
     const qa = [...(boss ? [] : [['＋', 'Apply Leave', "A.leaveForm()"], ['🕘', 'Leave Status', "A.leaveView('status')"]]), ['📅', 'Calendar', "A.leaveView('calendar')"],
-      ...(canViewAll() ? [['👥', 'Team Leave', "A.leaveView('team')", pend.length]] : [])];
+      ...(boss ? [] : [['🩺', 'Medical Claim', "A.leaveView('medical')"]]),
+      ...(canViewAll() ? [['👥', 'Team Leave', "A.leaveView('team')", pend.length + (isHR() ? pendMed.filter(c => c.staff_id !== S.me.id).length : 0)]] : [])];
     main(`
       <div class="qa">${qa.map(([i, l, f, c]) => `<button onclick="${f}"><span class="qi">${i}${c ? `<span class="badge">${c}</span>` : ''}</span>${l}</button>`).join('')}</div>
       ${boss ? '' : `<div class="counters"><div class="c c-ok"><b>${n('APPROVED')}</b>Approved</div><div class="c c-pend"><b>${n('PENDING')}</b>Pending</div><div class="c c-bad"><b>${n('REJECTED')}</b>Rejected</div></div>
@@ -597,7 +603,7 @@ async function renderLeaveTab() {
         <div class="muted small">${reqLabel(upcoming)} · ${upcoming.half_day ? 'Half day ' + (upcoming.half_period || '') : upcoming.days + ' day' + (upcoming.days == 1 ? '' : 's')} ${statusChip(upcoming.status)}</div></div>
         <div class="center"><b class="big">${days}</b><div class="muted small">${days === 0 ? 'Today' : 'Days to go'}</div></div></div>` : '<p class="muted">No upcoming leave.</p>'}</div>
       <div class="card"><div class="ls-year"><button class="btn small" onclick="A.lsYear(-1)" aria-label="Previous year">‹</button><h3>Leave Summary ${year}</h3><button class="btn small" onclick="A.lsYear(1)" ${year >= thisYear + 1 ? 'disabled' : ''} aria-label="Next year">›</button></div>
-        ${leaveCards(b, rl, used, year, thisYear)}
+        ${leaveCards(b, rl, used, year, thisYear, medUsed)}
         <p class="muted small">Taken includes leave waiting for approval. MTD Bal = leave earned up to this month, minus what you have taken. Late AL counts as Emergency Leave and uses your AL.</p>
       </div>`}`);
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
@@ -608,9 +614,14 @@ async function renderTeam() {
   S.teamTab = S.teamTab || 'PENDING';
   main('<div class="card muted">Loading…</div>');
   try {
-    const all = await q(sb.from('requests').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED']).order('created_at', { ascending: false }).limit(300));
+    const [all, claims] = await Promise.all([q(sb.from('requests').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED']).order('created_at', { ascending: false }).limit(300)),
+      q(sb.from('medical_claims').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED']).order('created_at', { ascending: false }).limit(300)).catch(() => [])]);
+    const lim = Number(S.settings.medical_limit ?? 800), yr = C.today().slice(0, 4);
+    const medUsed = id => claims.filter(c => c.staff_id === id && c.status !== 'REJECTED' && c.visit_date.startsWith(yr)).reduce((a, c) => a + Number(c.amount), 0);
+    const mcOn = c => all.some(r => r.staff_id === c.staff_id && ['MC', 'HL'].includes(r.kind) && r.status !== 'REJECTED' && c.visit_date >= r.date_from && c.visit_date <= r.date_to);
+    const clist = claims.filter(c => c.status === S.teamTab);
     const byId = Object.fromEntries(S.staff.map(s => [s.id, s]));
-    const cnt = st => all.filter(r => r.status === st).length;
+    const cnt = st => all.filter(r => r.status === st).length + claims.filter(c => c.status === st).length;
     const list = all.filter(r => r.status === S.teamTab);
     // forgot-to-clock: show what was already recorded that day + how many requests this month
     const corr = list.filter(r => r.kind === 'CORRECTION' && r.status === 'PENDING'), dayLogs = {};
@@ -626,7 +637,12 @@ async function renderTeam() {
         <div class="small">${r.kind === 'CORRECTION' ? `Add ${ACT[r.corr_type]} at ${String(r.corr_time).slice(0, 5)} on ${dayLabel(r.date_from)}` : `${dayLabel(r.date_from)}${r.date_to !== r.date_from ? ' – ' + dayLabel(r.date_to) : ''} · ${r.days} working day${r.days == 1 ? '' : 's'}`}</div>
         <div class="muted small">${r.reason ? esc(r.reason) + ' · ' : ''}applied ${fmtDate(C.ymd(r.created_at))}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div>
         ${corrInfo(r)}${r.remark ? `<div><span class="chip warn">${esc(r.remark)}</span></div>` : ''}${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">${r.kind === 'CORRECTION' ? 'View proof' : 'View slip'}</button>` : r.kind === 'CORRECTION' ? '<span class="chip warn">no proof</span>' : ''}</div>
-        ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>`);
+        ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>
+      ${clist.length ? `<div class="card list"><h3>🩺 Medical claims</h3>${clist.map(c => `<div class="row top"><div><b>${esc(byId[c.staff_id]?.name || '?')}</b> · RM${Number(c.amount).toFixed(2)}
+        <div class="small">${dayLabel(c.visit_date)} · ${esc(c.clinic)}${c.note ? ' · ' + esc(c.note) : ''}</div>
+        <div class="muted small">Used this year RM${medUsed(c.staff_id).toFixed(2)} of RM${lim.toFixed(2)} · ${mcOn(c) ? 'MC / HL on that day' : 'no MC that day'} · check the receipt: no dental, optical, vaccination${c.decision_note ? ' · ' + esc(c.decision_note) : ''}</div>
+        ${c.receipt_path ? `<button class="btn small" onclick="A.openFile('${esc(c.receipt_path)}')">View receipt</button>` : ''}</div>
+        ${c.status === 'PENDING' && isHR() && c.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decideClaim(${c.id},true)">Approve</button><button class="btn small" onclick="A.decideClaim(${c.id},false)">Reject</button></div>` : c.status === 'PENDING' && c.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(c.status)}</div>`).join('')}</div>` : ''}`);
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
 }
 
@@ -1177,7 +1193,7 @@ function alBalance(st, reqs, year) {
   return { ent, bf, deadline, cfUsed, cfLeft, forfeited, expired, left: ent - (used(year) - cfUsed) + cfLeft };
 }
 // SQL HRMS style: one card per leave type with Taken / Bal / BF / Yearly Entitled / MTD Bal
-function leaveCards(b, rl, used, year, thisYear) {
+function leaveCards(b, rl, used, year, thisYear, medUsed = 0) {
   const f = x => x == null ? '-' : (Math.round(x * 100) / 100).toFixed(2);
   const card = (name, taken, bal, bf, ent, mtd) => `<div class="lc"><div class="lc-name">${name}</div>
     <div class="lc-grid"><div><span>Taken</span><b>${f(taken)}</b></div>
@@ -1195,10 +1211,76 @@ function leaveCards(b, rl, used, year, thisYear) {
     + (([e, l]) => card('Hospitalisation Leave', used('HL'), l, null, e, null))(lim('HL', st.lv_hl))
     + card('Replacement Leave', rl.taken, rl.left, null, rl.granted, null)
     + card('Unpaid Leave', used('UL'), null, null, null, null)
+    + (lim => `<div class="lc"><div class="lc-name">Outpatient Medical <small>(RM)</small></div><div class="lc-grid"><div><span>Claimed</span><b>${medUsed.toFixed(2)}</b></div>
+      <div class="track"><div class="fill" style="width:${Math.max(0, Math.min(100, (lim - medUsed) / lim * 100))}%"></div></div><div class="r"><span>Bal</span><b>${(lim - medUsed).toFixed(2)}</b></div>
+      <div><span></span></div><div class="c"><span>Yearly Limit</span><b>${lim.toFixed(2)}</b></div><div></div></div></div>`)(Number(S.settings.medical_limit ?? 800))
     + (([e, l]) => card('Compassionate Leave', used('CL'), l, null, e, null))(lim('CL', st.lv_cl))
     + (([e, l]) => card('Marriage Leave', used('MAL'), l, null, e, null))(lim('MAL', st.lv_mal))
     + (g !== 'M' ? (([e, l]) => card('Maternity Leave <small>(per birth)</small>', used('ML'), l, null, e, null))(lim('ML', st.lv_ml)) : '')
     + (g !== 'F' ? (([e, l]) => card(`Paternity Leave <small>(per birth${S.me.join_date && C.today() < shiftMonth(S.me.join_date.slice(0, 7), Number(st.pl_min_months ?? 12)) + S.me.join_date.slice(7) ? ` · from ${fmtDate(shiftMonth(S.me.join_date.slice(0, 7), Number(st.pl_min_months ?? 12)) + S.me.join_date.slice(7))}` : ''})</small>`, used('PL'), l, null, e, null))(lim('PL', st.lv_pl)) : '');
+}
+/* ---------- MEDICAL CLAIMS (Handbook 3.18: outpatient RM800 a year after confirmation, no dental / optical) ---------- */
+async function renderMedical() {
+  main('<div class="card muted">Loading…</div>');
+  try {
+    const year = Number(C.today().slice(0, 4)), lim = Number(S.settings.medical_limit ?? 800);
+    const list = await q(sb.from('medical_claims').select('*').eq('staff_id', S.me.id).order('visit_date', { ascending: false }).limit(100));
+    const used = list.filter(c => ['PENDING', 'APPROVED'].includes(c.status) && c.visit_date.startsWith(String(year))).reduce((a, c) => a + Number(c.amount), 0);
+    const conf = confirmDate(S.me), notYet = conf && C.today() < conf;
+    main(`<div class="title"><h2>Medical Claim</h2>${notYet ? '' : `<button class="btn primary" onclick="A.claimForm()">＋ New claim</button>`}</div>
+      <div class="tiles"><div class="tile"><span>Left for ${year}</span><b>RM${(lim - used).toFixed(2)}</b><small>of RM${lim.toFixed(2)} a year</small></div><div class="tile"><span>Claimed ${year}</span><b>RM${used.toFixed(2)}</b><small>approved + waiting</small></div></div>
+      ${notYet ? `<div class="msg warn">Medical claims start after confirmation (${fmtDate(conf)}).</div>` : ''}
+      <div class="msg info small"><b>Covered:</b> doctor's consultation and medicine for an illness (Handbook 3.18), with or without MC.<br><b>Not covered:</b> dental, optical, vaccination / injections that are not treatment, health screening, supplements. HR checks every receipt.</div>
+      <div class="card list"><h3>My claims</h3>${list.length ? list.map(c => `<div class="row top"><div><b>RM${Number(c.amount).toFixed(2)}</b> · ${esc(c.clinic)}
+          <div class="muted small">${dayLabel(c.visit_date)}${c.note ? ' · ' + esc(c.note) : ''}${c.decision_note ? ' · ' + esc(c.decision_note) : ''}</div>
+          ${c.receipt_path ? `<button class="btn small" onclick="A.openFile('${esc(c.receipt_path)}')">View receipt</button>` : ''}</div>
+        <div class="col">${statusChip(c.status)}${c.status === 'PENDING' ? `<button class="btn small" onclick="A.cancelClaim(${c.id})">Cancel</button>` : ''}</div></div>`).join('') : '<p class="muted">No claims yet.</p>'}</div>`);
+  } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}${/medical_claims/.test(errMsg(e)) ? ' — ask HR to run update 22 in Supabase.' : ''}</div>`); }
+}
+function claimForm() {
+  modal('New medical claim', `<div class="grid2"><label>Date of visit<input id="m_date" type="date" value="${C.today()}" max="${C.today()}" min="${C.addDays(C.today(), -60)}"></label>
+      <label>Amount (RM)<input id="m_amt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00"></label></div>
+    <label>Clinic / hospital<input id="m_clinic" maxlength="100" placeholder="e.g. Klinik Mediviron Kajang"></label>
+    <label>Receipt (photo or PDF) *<input id="m_file" type="file" accept="image/*,application/pdf"></label>
+    <label>Note (optional)<input id="m_note" maxlength="200" placeholder="e.g. fever, follow-up"></label>
+    <label class="check"><input id="m_ok" type="checkbox"> This is a doctor's visit / medicine for an illness – not dental, optical, vaccination or health screening</label>
+    <div id="m_err"></div><button id="m_btn" class="btn primary big full" onclick="A.submitClaim()">Send claim</button>`);
+}
+async function submitClaim() {
+  const b = $('#m_btn'), err = $('#m_err'), f = $('#m_file').files[0], amt = Number($('#m_amt').value);
+  if (!amt || amt <= 0) return err.innerHTML = '<div class="msg bad">Enter the amount.</div>';
+  if (!$('#m_clinic').value.trim()) return err.innerHTML = '<div class="msg bad">Enter the clinic or hospital name.</div>';
+  if (!f) return err.innerHTML = '<div class="msg bad">Attach a photo of the receipt.</div>';
+  if (!$('#m_ok').checked) return err.innerHTML = '<div class="msg bad">Only a doctor\'s visit or medicine for an illness can be claimed. Tick the box to confirm.</div>';
+  busy(b, true);
+  try {
+    const path = f.type === 'application/pdf' ? await uploadFile(f, 'pdf', 'application/pdf') : await uploadFile(await compressPhoto(f));
+    const r = await q(sb.rpc('submit_claim', { p_date: $('#m_date').value, p_clinic: $('#m_clinic').value, p_amount: amt, p_receipt: path, p_note: $('#m_note').value }));
+    closeModal(); S.leaveView = 'medical'; render();
+    toast(r.status === 'APPROVED' ? `Claim saved. RM${Number(r.left).toFixed(2)} left.` : `Claim sent to HR. RM${Number(r.left).toFixed(2)} left after this.`);
+  } catch (e) { err.innerHTML = `<div class="msg bad">${esc(errMsg(e))}</div>`; busy(b, false); }
+}
+async function cancelClaim(id) { if (!confirm('Cancel this claim?')) return; try { await q(sb.rpc('cancel_claim', { p_id: id })); renderMedical(); } catch (e) { toast(errMsg(e), true); } }
+async function decideClaim(id, ok) {
+  const note = ok ? '' : prompt('Reason for rejecting (the staff will see this):', '');
+  if (!ok && note === null) return;
+  try { await q(sb.rpc('decide_claim', { p_id: id, p_approve: ok, p_note: note || null })); toast(ok ? 'Claim approved.' : 'Claim rejected.'); renderTeam(); } catch (e) { toast(errMsg(e), true); }
+}
+async function xMedical() {
+  const year = S.repMonth.slice(0, 4);
+  try {
+    toast('Preparing…');
+    const cl = await fetchAll(() => sb.from('medical_claims').select('*').in('status', ['APPROVED', 'PENDING']).gte('visit_date', `${year}-01-01`).lte('visit_date', `${year}-12-31`).order('visit_date'));
+    const lim = Number(S.settings.medical_limit ?? 800), byId = Object.fromEntries(S.staff.map(s => [s.id, s]));
+    const people = reportStaff().filter(s => s.active || cl.some(c => c.staff_id === s.id));
+    const rows = [[{ v: `OUTPATIENT MEDICAL CLAIMS ${year} (limit RM${lim.toFixed(2)} a year)`, s: ST.title }], [{ v: 'Approved and waiting claims. Generated ' + fmtDate(C.today()), s: ST.note }], [],
+      H(['No.', 'Company', 'Department', 'Name', 'Approved (RM)', 'Waiting (RM)', 'Balance (RM)'])];
+    people.forEach((p, i) => { const m = cl.filter(c => c.staff_id === p.id), ap = m.filter(c => c.status === 'APPROVED').reduce((a, c) => a + Number(c.amount), 0), pe = m.filter(c => c.status === 'PENDING').reduce((a, c) => a + Number(c.amount), 0);
+      rows.push([N(i + 1), T(p.company), T(p.dept), T(p.name), N(+ap.toFixed(2)), N(+pe.toFixed(2), pe > 0), N(+(lim - ap - pe).toFixed(2), lim - ap - pe < 0)]); });
+    const det = [H(['Visit date', 'Name', 'Company', 'Clinic', 'Amount (RM)', 'Status', 'Note', 'Approved by / note'])];
+    for (const c of cl) det.push([T(fmtDate(c.visit_date)), T(byId[c.staff_id]?.name), T(byId[c.staff_id]?.company), T(c.clinic), N(Number(c.amount)), T(c.status), T(c.note || ''), T(c.decision_note || (c.decided_by ? byId[c.decided_by]?.name : '') || '')]);
+    saveBook([[`Medical ${year}`, sheet(rows, [5, 12, 16, 30, 14, 14, 14])], ['All claims', sheet(det, [11, 30, 12, 30, 12, 11, 24, 24])]], `Medical claims ${year}.xlsx`);
+  } catch (e) { toast(errMsg(e), true); }
 }
 function lsYear(d) { S.lsYear = (S.lsYear || Number(C.today().slice(0, 4))) + d; renderLeaveTab(); }
 function rlBalance(grants, reqs) {
@@ -1496,6 +1578,7 @@ async function admReports() {
         <div class="dl"><button class="btn primary" onclick="A.xBoss()">⬇ Boss attendance report</button><span class="muted small">Same layout as the monthly report to the boss: by company & department, days in each office, EL+MC+UL, OT, attendance %. Sales listed separately. Includes OT summary and OT by day sheets.</span></div>
         <div class="dl"><button class="btn primary" onclick="A.xCompliance()">⬇ 90% & Friday flexi report</button><span class="muted small">Who is below ${S.settings.attendance_target}%, and every Friday: break taken, time they had to leave, time they left, minutes short.</span></div>
         <div class="dl"><button class="btn primary" onclick="A.xLeaveMonth()">⬇ Leave list (this month)</button><span class="muted small">Everyone who took AL, EL, MC or any other leave this month, by leave type, with SQL Payroll code, dates and days. For keying into SQL HRMS / SQL Payroll.</span></div>
+        <div class="dl"><button class="btn" onclick="A.xMedical()">⬇ Medical claims (whole year)</button><span class="muted small">Per staff: approved, waiting and balance of the RM${Number(S.settings.medical_limit ?? 800)} yearly limit, plus every claim.</span></div>
         <div class="dl"><button class="btn" onclick="A.xLeaveYear()">⬇ Leave summary (whole year)</button><span class="muted small">Per staff, from 1 January: how many times and how many days of each leave type, including how many EL were late AL applications.</span></div>
         <div class="dl"><button class="btn" onclick="A.xDetail()">⬇ Daily detail (all staff)</button><span class="muted small">One row per person per day: clock in/out, lunch, late, location. For when the boss asks for details.</span></div>
       </div>
@@ -1759,12 +1842,24 @@ async function xVisits() {
 /* staff */
 async function admStaff() {
   try { S.staff = await q(sb.from('staff').select('*').order('sort_order').order('name')); } catch (e) { return adm(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
-  adm(`<div class="title"><h2>Staff (${S.staff.filter(s => s.active).length} active)</h2><button class="btn primary" onclick="A.staffForm()">＋ Add staff</button></div>
-    <div class="card list">${S.staff.map(s => `<div class="row ${s.active ? '' : 'dim'}"><div><b>${esc(s.name)}</b> <span class="muted small">${esc(s.staff_no)}</span>
-      <div class="muted small">${s.email ? esc(s.email) + ' · ' : ''}${esc(s.company)} · ${esc(s.dept)} · ${{ field: 'Field/Sales', driver: 'Driver', office: 'Office' }[s.staff_type]}${s.role !== 'staff' ? ' · ' + ({ hra: 'HR ASSISTANT', hod: 'HEAD' }[s.role] || s.role.toUpperCase()) : ''}</div></div>
+  const cos = [...new Set([...(S.companies || []), ...S.staff.map(s => s.company)])].filter(c => S.staff.some(s => s.company === c));
+  const qtxt = (S.staffQ || '').toLowerCase(), showOld = !!S.staffOld;
+  const match = s => (showOld || s.active) && (!qtxt || (s.name + ' ' + s.staff_no + ' ' + s.dept).toLowerCase().includes(qtxt));
+  const row = s => `<div class="row ${s.active ? '' : 'dim'}"><div><b>${esc(s.name)}</b> <span class="muted small">${esc(s.staff_no)}</span>
+      <div class="muted small">${s.email ? esc(s.email) + ' · ' : ''}${esc(s.dept)} · ${{ field: 'Field/Sales', driver: 'Driver', office: 'Office' }[s.staff_type]}${s.role !== 'staff' ? ' · ' + ({ hra: 'HR ASSISTANT', hod: 'HEAD' }[s.role] || s.role.toUpperCase()) : ''}${s.last_day ? ' · last day ' + fmtDate(s.last_day) : ''}${!s.join_date ? ' · <span class="bad-t">no join date</span>' : ''}</div></div>
       <div class="chips">${!s.active ? '<span class="chip">inactive</span>' : s.user_id ? '<span class="chip ok">activated</span>' : `<span class="chip warn">code ${esc(s.activation_code || '')}</span>`}
-      <button class="btn small" onclick="A.staffForm('${s.id}')">Edit</button></div></div>`).join('')}</div>`);
+      <button class="btn small" onclick="A.staffForm('${s.id}')">Edit</button></div></div>`;
+  adm(`<div class="title"><h2>Staff (${S.staff.filter(s => s.active).length} active)</h2><button class="btn primary" onclick="A.staffForm()">＋ Add staff</button></div>
+    <div class="row" style="gap:8px"><input id="st_q" type="search" placeholder="🔍 Search name, staff ID or department" value="${esc(S.staffQ || '')}" oninput="A.staffSearch(this.value)" style="flex:1">
+      <label class="check nowrap" style="margin:0"><input type="checkbox" ${showOld ? 'checked' : ''} onchange="A.staffOld(this.checked)"> Show inactive</label></div>
+    ${cos.map(c => { const list = S.staff.filter(s => s.company === c && match(s)); if (!list.length) return '';
+      return `<details class="cal-grp co-grp" ${qtxt || cos.length === 1 || S.staffOpen?.[c] !== false ? 'open' : ''} ontoggle="A.staffToggle(${esc(JSON.stringify(c))}, this.open)"><summary>${esc(c)} <span>${list.length}</span></summary><div class="list">${list.map(row).join('')}</div></details>`; }).join('')
+      || '<p class="muted">No staff found.</p>'}`);
+  if (S.staffFocus) { const i = $('#st_q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } S.staffFocus = false; }
 }
+function staffOld(v) { S.staffOld = v; admStaff(); }
+function staffToggle(c, open) { (S.staffOpen ||= {})[c] = open; }
+let staffT; function staffSearch(v) { S.staffQ = v; clearTimeout(staffT); staffT = setTimeout(() => { S.staffFocus = true; admStaff(); }, 250); }
 function staffForm(id) {
   const s = S.staff.find(x => x.id === id) || { company: 'Macfil', staff_type: 'office', role: 'staff', annual_leave: null, mc_days: null, active: true, sort_order: 50 };
   const cos = S.companies?.length ? S.companies : [...new Set(S.staff.map(x => x.company))], depts = [...new Set(S.staff.map(x => x.dept))];
@@ -1775,15 +1870,15 @@ function staffForm(id) {
       <label>Department<input id="f_dept" list="depts" value="${esc(s.dept || '')}"></label><datalist id="depts">${depts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <label>Type<select id="f_type"><option value="office" ${s.staff_type === 'office' ? 'selected' : ''}>Office</option><option value="driver" ${s.staff_type === 'driver' ? 'selected' : ''}>Driver</option><option value="field" ${s.staff_type === 'field' ? 'selected' : ''}>Field / Sales</option></select></label>
       <label>Role<select id="f_role" onchange="$('#f_mgr').hidden=this.value!=='hod'">${['staff', 'hod', 'hra', 'hr', 'boss'].filter(r => isHRManager() || ['staff', 'hod'].includes(r) || r === s.role).map(r => `<option value="${r}" ${s.role === r ? 'selected' : ''}>${{ staff: 'Staff', hod: 'Head of company (sees & approves own company)', hra: 'HR assistant (like HR, own leave needs approval)', hr: 'HR manager (all companies, full access)', boss: 'Boss (all companies, no clock-in)' }[r]}</option>`).join('')}</select></label><p class="muted small" style="grid-column:1/-1;margin:0 0 4px">Type – Office: clock in at the office only · Driver: in/out at the office, 8 hours a day · Field / Sales: anywhere, with visit reports</p>
+      <label>Join date (needed for AL / MC by years of service)<input id="f_join" type="date" value="${s.join_date || ''}"></label>
+      <label>Confirmation date<input id="f_conf" type="date" value="${s.confirm_date || ''}"></label>
       <label>Annual leave / year<input id="f_al" type="number" step="0.5" value="${s.annual_leave ?? ''}" placeholder="auto: ${alFull({ ...s, annual_leave: null }, Number(C.today().slice(0, 4)))} (years of service)"></label>
       <label>MC days / year<input id="f_mc" type="number" step="0.5" value="${s.mc_days ?? ''}" placeholder="auto: ${mcFull({ ...s, mc_days: null }, Number(C.today().slice(0, 4)))} (years of service)"></label>
-      <label>Confirmation date<input id="f_conf" type="date" value="${s.confirm_date || ''}"></label>
-      <p class="muted small" style="margin:auto 0 8px">AL / MC empty = automatic by years of service (Handbook 3.7, 3.8). Confirmation empty = join date + ${S.settings.probation_months ?? 6} months${s.join_date ? ' (' + fmtDate(confirmDate(s)) + ')' : ''}.</p>
-      <label>Join date (optional)<input id="f_join" type="date" value="${s.join_date || ''}"></label>
-      <label>Report order<input id="f_sort" type="number" value="${s.sort_order ?? 50}"></label>
+      <p class="muted small" style="grid-column:1/-1;margin:0 0 4px">AL / MC empty = automatic by years of service (Handbook 3.7, 3.8). Confirmation empty = join date + ${S.settings.probation_months ?? 6} months${s.join_date ? ' (' + fmtDate(confirmDate(s)) + ')' : ''}.</p>
+      <label>AL brought forward (days, max 5)<input id="f_bf" type="number" step="0.5" min="0" value="${s.al_bf ?? ''}" placeholder="auto"></label>
+      <label>Brought forward for year<input id="f_bfy" type="number" value="${s.al_bf_year ?? Number(C.today().slice(0, 4))}"></label>
       <label>SQL Payroll employee code (if different from Staff ID)<input id="f_pay" value="${esc(s.payroll_code || '')}" maxlength="30"></label>
-      <label>AL brought forward (days)<input id="f_bf" type="number" step="0.5" min="0" value="${s.al_bf ?? ''}" placeholder="auto"></label>
-      <label>…for year<input id="f_bfy" type="number" value="${s.al_bf_year ?? Number(C.today().slice(0, 4))}"></label>
+      <label>Order in reports & lists (small number first)<input id="f_sort" type="number" value="${s.sort_order ?? 50}"></label>
       <label>Last working day (if resigned)<input id="f_last" type="date" value="${s.last_day || ''}"></label>
       <label>Company email (used to log in)<input id="f_email" type="email" value="${esc(s.email || '')}" ${s.user_id ? 'disabled' : ''} placeholder="name@macfil.com"></label>
       <label>Date of birth (for the birthday calendar)<input id="f_dob" type="date" value="${s.dob || ''}"></label>
@@ -2009,6 +2104,8 @@ function admSettings() {
       <label>Marriage (MAL)<input id="g_lvmal" type="number" min="0" value="${s.lv_mal ?? ''}"></label></div>
     <div class="grid2"><label>Maternity (ML), per birth<input id="g_lvml" type="number" min="0" value="${s.lv_ml ?? ''}"></label><label>Maternity: days of service needed<input id="g_mld" type="number" min="0" value="${s.ml_min_days ?? 90}"></label>
       <label>Paternity (PL), per birth<input id="g_lvpl" type="number" min="0" value="${s.lv_pl ?? ''}"></label><label>Paternity: months of service needed<input id="g_plm" type="number" min="0" value="${s.pl_min_months ?? 12}"></label></div>
+    <h4 class="set-h">Outpatient medical</h4>
+    <div class="grid2"><label>Yearly limit per staff (RM)<input id="g_medlim" type="number" step="0.01" min="0" value="${s.medical_limit ?? 800}"></label><p class="muted small" style="margin:auto 0 8px">After confirmation. Dental and optical not covered (Handbook 3.18).</p></div>
     <h4 class="set-h">WhatsApp</h4>
     <label>HR WhatsApp number (staff send leave / correction messages here)<input id="g_hrwa" type="tel" value="${esc(s.hr_whatsapp || '')}" placeholder="012-345 6789"></label>
     <h4 class="set-h">SQL Payroll</h4>
@@ -2060,7 +2157,7 @@ const fmtTiers = (t, d) => tiers(t, d).map(([y, v]) => `${y}:${v}`).join(', ');
 const parseTiers = sel => { const t = $(sel).value.split(',').map(x => x.split(':').map(Number)).filter(([y, d]) => !isNaN(y) && !isNaN(d)).sort((a, b) => a[0] - b[0]); if (!t.length) throw new Error('Write the years:days list, e.g. 0:12, 3:16, 6:18'); return t; };
 const numOrNull = sel => { const v = $(sel).value.trim(); return v === '' ? null : Number(v); };
 async function saveSettings() {
-  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, al_tiers: parseTiers('#g_altiers'), mc_tiers: parseTiers('#g_mctiers'), probation_months: Number($('#g_prob').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
+  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, medical_limit: Number($('#g_medlim').value) || 0, al_tiers: parseTiers('#g_altiers'), mc_tiers: parseTiers('#g_mctiers'), probation_months: Number($('#g_prob').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
     lunch_from: $('#g_lf').value, lunch_to: $('#g_lt').value, attendance_target: Number($('#g_target').value), max_accuracy_m: Number($('#g_acc').value),
     hr_whatsapp: $('#g_hrwa').value.trim() || null, al_cf_max: Number($('#g_cfmax').value), al_cf_until_month: Number($('#g_cfm').value), payroll_codes: Object.fromEntries([...document.querySelectorAll('.g_pc')].map(x => [x.dataset.k, x.value.trim().toUpperCase()])), work_days: [...document.querySelectorAll('.g_wd:checked')].map(x => Number(x.value)), optional_days: [...document.querySelectorAll('.g_od:checked')].map(x => Number(x.value)), updated_at: new Date().toISOString() };
   if (row.end_time <= row.start_time) return $('#g_err').innerHTML = '<div class="msg bad">End time must be after start time.</div>';
@@ -2077,7 +2174,7 @@ window.A = {
   loginMode: m => { S.loginMode = m; renderLogin(); },
   visitForm, saveVisit, ics: downloadIcs, calendar: o => { const v = S.followCache?.[o.id]; if (v) calendarModal(v, false); },
   recMonth: m => { S.recMonth = m; renderRecords(); }, recStaff: id => { S.recStaff = id; renderRecords(); },
-  lsYear, calPick, calTab, calWho, calSearch, orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, cleanSelfies, coLeave, saveCoLeave, addCo, renameCo,
+  claimForm, submitClaim, cancelClaim, decideClaim, xMedical, staffSearch, staffOld, staffToggle, lsYear, calPick, calTab, calWho, calSearch, orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, cleanSelfies, coLeave, saveCoLeave, addCo, renameCo,
   admin: k => { S.admin = k; renderAdminTab(); }, decide, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
   xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits,
   staffForm, saveStaff, resetLogin, toggleStaff, delStaff, leaveRecord: (id, y) => leaveRecord(id, y), addGrant, delGrant, xLeaveRecord, siteForm, sitePos, saveSite, toggleSite,
