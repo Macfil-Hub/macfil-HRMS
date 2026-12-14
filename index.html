@@ -113,7 +113,11 @@ details.hb{border:1px solid #e3e8ef;border-radius:10px;padding:8px 10px;margin:6
 .cal-d{position:relative;background:none;border:2px solid transparent;border-radius:10px;padding:8px 0 12px;font-size:15px;color:#1d2b3a;cursor:pointer;min-width:0}
 .cal-d.today{font-weight:700;color:#2a4f7a}.cal-d.sel{border-color:#2a4f7a;background:#eef4fb}.cal-d.hol{color:#c0392b}
 .cal-d i{position:absolute;left:50%;bottom:4px;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:#2a4f7a}
-.cal-day{font-weight:700;margin:12px 2px 6px}.bad-t{color:#c0392b}
+.cal-day{font-weight:700;margin:12px 2px 6px}
+.cal-d i.late,.fu-key i.late{background:#c0392b}.cal-d i.done,.fu-key i.done{background:#2e9e5b}
+.fu-key i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#2a4f7a;margin:0 4px 0 10px;vertical-align:middle}.fu-key i:first-child{margin-left:0}
+.fu-done .cal-who b{text-decoration:line-through;color:#7a8799}.fu-tick{display:flex;align-items:center;gap:4px;font-size:13px;white-space:nowrap;margin:0}.fu-tick input{width:auto;margin:0}
+.cal-grp.fu-over summary{background:#c0392b}.bad-t{color:#c0392b}
 .cal-grp{border:1px solid #c9d6e6;border-radius:12px;overflow:hidden;margin:8px 0;background:#fff}.cal-grp summary{background:#2a4f7a;color:#fff;padding:10px 14px;font-weight:600;cursor:pointer}
 .cal-grp summary span{float:right;background:rgba(255,255,255,.25);border-radius:10px;padding:0 8px;font-size:12px}
 .cal-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid #eef1f5}.cal-row:first-of-type{border-top:0}
@@ -279,7 +283,8 @@ const Calc = (() => {
     const past = date < todayStr;
     if (ins.length && !outs.length && past) { r.missingOut = true; r.flags.push('No clock-out'); }
     // optional days (default Saturday): no clock-in = counted as present; leave still counts
-    if (type === 'work' && past && !ins.length && r.leaveDays < 1 && !optional) r.noRecord = 1 - r.leaveDays;
+    // days before the app went live (settings.track_from) are not "no record"
+    if (type === 'work' && past && !ins.length && r.leaveDays < 1 && !optional && !(st.track_from && date < st.track_from)) r.noRecord = 1 - r.leaveDays;
     if (type === 'work' && past && ins.length && r.leaveDays === 0.5) { /* half-day leave + worked half: fine */ }
     return r;
   }
@@ -735,7 +740,7 @@ async function renderMyReport() {
 
 /* ---------- SALES VISIT ---------- */
 async function renderSalesTab() {
-  if (canViewAll() && S.me.staff_type !== 'field') { shell('<div id="adm"></div>'); return admVisits(); }
+  if (canViewAll() && S.me.staff_type !== 'field') { shell('<div id="fucal"></div><div id="adm"></div>'); followCal(); return admVisits(); }
   shell('<div id="sub"><div class="card muted">Loading…</div></div><div id="adm"></div>');
   try {
     const today = C.today(), me = S.me;
@@ -745,11 +750,52 @@ async function renderSalesTab() {
     S.followCache = Object.fromEntries(follow.map(v => [v.id, v]));
     main(`<button class="btn primary big full" onclick="A.visitForm()">＋ Customer visit report</button>
       <div class="card"><h3>Today's visits (${visits.length})</h3>${visits.length ? visits.map(visitRow).join('') : '<p class="muted">No visits yet today.</p>'}</div>
-      <div class="card"><h3>Follow-ups (next 14 days)</h3>${follow.length ? follow.map(v => `<div class="row"><div><b>${esc(v.next_action)}</b><div class="muted small">${esc(v.customer)} · ${fmtDate(C.ymd(v.next_action_at))} ${fmtTime(v.next_action_at)}</div></div>
-        <button class="btn small" onclick='A.calendar(${JSON.stringify({ id: v.id })})'>📅</button></div>`).join('') : '<p class="muted">Nothing coming up.</p>'}</div>
+      <div id="fucal"></div>
       <h3>${canViewAll() ? 'Visit history (team)' : 'My visit history'}</h3>`);
-    admVisits();
+    followCal(); admVisits();
   } catch (e) { main(`<div class="msg bad">${esc(errMsg(e))}</div>`); }
+}
+
+/* Follow-up calendar: every visit's "next action" on a month grid; tick Done; overdue in red */
+async function followCal() {
+  const box = $('#fucal'); if (!box) return;
+  const m = S.fuMonth || curMonth(), days = C.monthDays(m), today = C.today(), team = S.me.staff_type !== 'field' || canViewAll();
+  if (!S.fuDay || S.fuDay.slice(0, 7) !== m) S.fuDay = today.slice(0, 7) === m ? today : days[0];
+  const sel = S.fuDay, who = S.fuWho || '';
+  try {
+    const iso = d => new Date(d + 'T00:00:00+08:00').toISOString();
+    const cols = 'id,staff_id,customer,contact_person,next_action,next_action_at,next_done_at';
+    const mine = x => !team ? x.eq('staff_id', S.me.id) : who ? x.eq('staff_id', who) : x;
+    const [month, overdue] = await Promise.all([
+      q(mine(sb.from('visits').select(cols).gte('next_action_at', iso(days[0])).lt('next_action_at', iso(C.addDays(days[days.length - 1], 1)))).order('next_action_at')),
+      q(mine(sb.from('visits').select(cols).is('next_done_at', null).lt('next_action_at', iso(today)).gte('next_action_at', iso(C.addDays(today, -60)))).order('next_action_at'))]);
+    S.followCache = Object.fromEntries([...month, ...overdue].map(v => [v.id, v]));
+    const day = v => C.ymd(v.next_action_at), name = id => S.staff.find(s => s.id === id)?.name || '';
+    const late = v => !v.next_done_at && day(v) < today;
+    const hol = Object.fromEntries(S.holidays.map(h => [h.date, h.name]));
+    const lead = new Date(days[0] + 'T00:00:00Z').getUTCDay();
+    const cells = Array(lead).fill('<div></div>').concat(days.map(d => { const on = month.filter(v => day(v) === d);
+      return `<button class="cal-d ${d === sel ? 'sel' : ''} ${d === today ? 'today' : ''} ${hol[d] ? 'hol' : ''}" onclick="A.fuPick('${d}')">${Number(d.slice(8))}${on.length ? `<i class="${on.some(late) ? 'late' : on.every(v => v.next_done_at) ? 'done' : ''}"></i>` : ''}</button>`; }));
+    const row = v => `<div class="cal-row ${v.next_done_at ? 'fu-done' : ''}"><div class="cal-when">${late(v) ? `<span class="bad-t">${fmtDate(day(v)).slice(0, 5)}</span><br>` : ''}${fmtTime(v.next_action_at)}</div>
+      <div class="cal-who"><b>${esc(v.next_action || 'Follow up')}</b><div class="muted small">${esc(v.customer)}${v.contact_person ? ' · ' + esc(v.contact_person) : ''}${team ? ' · ' + esc(name(v.staff_id)) : ''}</div></div>
+      ${v.staff_id === S.me.id || isHR() ? `<label class="fu-tick"><input type="checkbox" ${v.next_done_at ? 'checked' : ''} onchange="A.fuDone(${esc(JSON.stringify(v.id))}, this.checked)"> Done</label>` : v.next_done_at ? '<span class="chip ok">Done</span>' : ''}
+      ${v.staff_id === S.me.id && !v.next_done_at ? `<button class="btn small" onclick='A.calendar(${JSON.stringify({ id: v.id })})' title="Add to phone calendar">📅</button>` : ''}</div>`;
+    const list = month.filter(v => day(v) === sel);
+    const sales = S.staff.filter(s => s.staff_type === 'field' && s.active !== false);
+    box.innerHTML = `<div class="card"><h3>📅 Follow-up calendar</h3>
+      ${team ? `<label>Sales person<select onchange="A.fuWho(this.value)"><option value="">All</option>${sales.map(s => `<option value="${s.id}" ${who === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : ''}
+      ${monthPicker(m, 'A.fuMonth').replace(`disabled aria-label="Next month"`, 'aria-label="Next month"')}
+      <div class="cal-grid">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(x => `<div class="cal-h">${x}</div>`).join('')}${cells.join('')}</div>
+      <p class="muted small fu-key"><i></i>to do <i class="late"></i>overdue <i class="done"></i>done</p></div>
+      ${overdue.length ? `<details class="cal-grp fu-over" open><summary>⚠ Overdue, not done <span>${overdue.length}</span></summary>${overdue.map(row).join('')}</details>` : ''}
+      <div class="cal-day">${C.DOW[C.isoDow(sel)]} ${fmtDate(sel)}${hol[sel] ? ` · <span class="bad-t">🎌 ${esc(hol[sel])}</span>` : ''}</div>
+      ${list.length ? `<div class="cal-grp">${list.map(row).join('')}</div>` : '<p class="muted">No follow-up this day.</p>'}`;
+  } catch (e) { box.innerHTML = `<div class="msg bad">${esc(errMsg(e))}</div>`; }
+}
+async function fuDone(id, done) {
+  try { await q(sb.rpc('followup_done', { p_id: id, p_done: done })); toast(done ? 'Marked done ✓' : 'Marked not done'); }
+  catch (e) { alert(errMsg(e)); }
+  followCal();
 }
 
 /* ---------- OVERVIEW (HR + boss): today + this month's alerts ---------- */
@@ -1601,7 +1647,7 @@ async function admReports() {
       <div class="card"><h3>For SQL Payroll (import files)</h3>
         <p class="muted small">CSV files for SQL Payroll → File → Import Data. One company at a time (each company is its own SQL Payroll database). Employee = Staff ID, or the SQL Payroll code set in Staff → Edit.</p>
         <label>Company<select id="pay_co">${[...new Set(reportStaff().map(s => s.company))].map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
-        <div class="dl"><button class="btn primary" onclick="A.xPayOT()">⬇ Overtime CSV</button><span class="muted small">Pending Overtime: Date, Employee, Code, Unit (hours). Weekday & Saturday OT hours ${esc(payCodes().ot_weekday)}. Sunday: up to half a day ${esc(payCodes().ot_rest_half)}, up to a full day ${esc(payCodes().ot_rest_full)}, extra hours ${esc(payCodes().ot_rest)}. Public holiday: ${esc(payCodes().ot_ph_day)} + extra hours ${esc(payCodes().ot_ph)}.</span></div>
+        <div class="dl"><button class="btn primary" onclick="A.xPayOT()">⬇ Overtime CSV</button><span class="muted small">Only ${otPaidTypes().map(x => TYPE_NAME[x] || x).join(' & ')} (OT paid). ${['office', 'field', 'driver'].filter(x => !otPaidTypes().includes(x)).map(x => TYPE_NAME[x]).join(' & ') || 'Nobody'}: OT hours show in the reports only, not paid. Pending Overtime: Date, Employee, Code, Unit (hours). Weekday & Saturday OT hours ${esc(payCodes().ot_weekday)}. Sunday: up to half a day ${esc(payCodes().ot_rest_half)}, up to a full day ${esc(payCodes().ot_rest_full)}, extra hours ${esc(payCodes().ot_rest)}. Public holiday: ${esc(payCodes().ot_ph_day)} + extra hours ${esc(payCodes().ot_ph)}.</span></div>
         <div class="dl"><button class="btn primary" onclick="A.xPayLeave()">⬇ Leave CSV</button><span class="muted small">Leave Application: Date, Employee, LeaveCode, Unit (days, ½ day = 0.5), Description (EL shows as "EL"). Approved leave only. EL is exported as ${esc(payCodes().EL)} (no EL code in SQL Payroll). Leave HR recorded from SQL HRMS is left out (it is already in SQL Payroll).</span></div>
         <p class="muted small">Change the codes in HR → Settings to match the codes in your SQL Payroll.</p>
       </div>
@@ -1778,12 +1824,15 @@ const payCodes = () => ({ ...PAY_DEFAULT, ...(S.settings.payroll_codes || {}) })
 const empCode = st => (st.payroll_code || st.staff_no || '').trim();
 const dmy = d => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
 function csv(rows) { return rows.map(r => r.map(v => { v = String(v ?? ''); if (/^[=+\-@]/.test(v) && !/^-?\d/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\r\n') + '\r\n'; }
+const otPaidTypes = () => S.settings.ot_pay_types || ['office', 'driver'];
+const TYPE_NAME = { office: 'Office staff', field: 'Sales / field staff', driver: 'Drivers' };
 function xPayOT() {
   const { m, sums } = S.rep, co = $('#pay_co').value, pc = payCodes();
   const rows = [['Date', 'Employee', 'Code', 'Unit']];
   const st = S.settings, normal = C.tmin(st.end_time) - C.tmin(st.start_time) - (st.lunch_min ?? 60); // normal day, e.g. 8 h
   const h2 = m => (Math.round(m / 60 * 100) / 100).toFixed(2);
-  for (const t of sums.filter(t => t.staff.company === co)) for (const d of t.days) {
+  const paid = otPaidTypes();
+  for (const t of sums.filter(t => t.staff.company === co && paid.includes(t.staff.staff_type || 'office'))) for (const d of t.days) {
     if (!d.ot || d.date > C.today()) continue;
     const e = empCode(t.staff), dt = dmy(d.date);
     if (d.otKind === 'rest') {          // rest day (Sunday): half day / full day rate, hours beyond a normal day at 2.0
@@ -2100,6 +2149,7 @@ function admSettings() {
     <h4 class="set-h">Attendance & OT</h4>
     <div class="grid2"><label>Attendance target %<input id="g_target" type="number" value="${s.attendance_target}"></label><label>Max GPS error for office staff (m)<input id="g_acc" type="number" value="${s.max_accuracy_m}"></label>
       <label>Saturday normal hours (beyond = OT)<input id="g_satn" type="number" step="0.5" value="${(s.sat_normal_min ?? 240) / 60}"></label><label>OT counted when at least (min)<input id="g_otb" type="number" value="${s.ot_min_block ?? 30}"></label></div>
+    <label>App started on (days before this are not counted as "No record")<input id="g_track" type="date" value="${s.track_from || ''}"></label>
     <p class="small"><b>Working days counted for 90%</b></p>
     <div class="chips left">${[1, 2, 3, 4, 5, 6, 7].map(d => `<label class="chip ${s.work_days.includes(d) ? 'on' : ''}"><input type="checkbox" class="g_wd" value="${d}" ${s.work_days.includes(d) ? 'checked' : ''} hidden onchange="this.parentElement.classList.toggle('on',this.checked)">${C.DOW[d]}</label>`).join('')}</div>
     <p class="small"><b>Optional days</b> — no clock-in counts as present; leave taken still counts. If they come in, any time is fine (no late / early check); hours beyond the Saturday normal hours count as OT.</p>
@@ -2125,6 +2175,8 @@ function admSettings() {
     <h4 class="set-h">WhatsApp</h4>
     <label>HR WhatsApp number (staff send leave / correction messages here)<input id="g_hrwa" type="tel" value="${esc(s.hr_whatsapp || '')}" placeholder="012-345 6789"></label>
     <h4 class="set-h">SQL Payroll</h4>
+    <p class="small"><b>OT is paid for</b> — the others' OT hours still show in the reports, but are not put in the Overtime CSV</p>
+    <div class="chips left">${['office', 'field', 'driver'].map(x => `<label class="chip ${otPaidTypes().includes(x) ? 'on' : ''}"><input type="checkbox" class="g_otp" value="${x}" ${otPaidTypes().includes(x) ? 'checked' : ''} hidden onchange="this.parentElement.classList.toggle('on',this.checked)">${TYPE_NAME[x]}</label>`).join('')}</div>
     <p class="small">Codes must match the overtime and leave codes set up in SQL Payroll</p>
     <div class="grid4">${[['ot_weekday', 'OT weekday (hours)'], ['ot_sat', 'OT Saturday (hours)'], ['ot_rest_half', 'Sunday ≤ half day'], ['ot_rest_full', 'Sunday ≤ full day'], ['ot_rest', 'Sunday extra hours'], ['ot_ph_day', 'Public holiday (day)'], ['ot_ph', 'Public holiday extra hours'], ...LEAVE_KINDS.map(k => [k, KIND[k] + (k === 'EL' ? ' (exported as)' : '')])].map(([k, l]) => `<label>${l}<input class="g_pc" data-k="${k}" value="${esc(payCodes()[k])}" maxlength="20"></label>`).join('')}</div>
     <div id="g_err"></div><button class="btn primary big full" onclick="A.saveSettings()">Save settings</button></div>`);
@@ -2173,7 +2225,7 @@ const fmtTiers = (t, d) => tiers(t, d).map(([y, v]) => `${y}:${v}`).join(', ');
 const parseTiers = sel => { const t = $(sel).value.split(',').map(x => x.split(':').map(Number)).filter(([y, d]) => !isNaN(y) && !isNaN(d)).sort((a, b) => a[0] - b[0]); if (!t.length) throw new Error('Write the years:days list, e.g. 0:12, 3:16, 6:18'); return t; };
 const numOrNull = sel => { const v = $(sel).value.trim(); return v === '' ? null : Number(v); };
 async function saveSettings() {
-  const row = { start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, medical_limit: Number($('#g_medlim').value) || 0, al_tiers: parseTiers('#g_altiers'), mc_tiers: parseTiers('#g_mctiers'), probation_months: Number($('#g_prob').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
+  const row = { ot_pay_types: [...document.querySelectorAll('.g_otp')].filter(x => x.checked).map(x => x.value), track_from: $('#g_track').value || null, start_time: $('#g_start').value, end_time: $('#g_end').value, sat_normal_min: Math.round(Number($('#g_satn').value) * 60), ot_min_block: Number($('#g_otb').value), corr_max_month: Number($('#g_cmax').value), lv_hl: numOrNull('#g_lvhl'), lv_ml: numOrNull('#g_lvml'), lv_pl: numOrNull('#g_lvpl'), lv_cl: numOrNull('#g_lvcl'), lv_mal: numOrNull('#g_lvmal'), pl_min_months: Number($('#g_plm').value) || 0, medical_limit: Number($('#g_medlim').value) || 0, al_tiers: parseTiers('#g_altiers'), mc_tiers: parseTiers('#g_mctiers'), probation_months: Number($('#g_prob').value) || 0, ml_min_days: Number($('#g_mld').value) || 0, corr_proof_required: $('#g_cproof').checked, lunch_min: Number($('#g_lunch').value), flexi_day: Number($('#g_flexi').value),
     lunch_from: $('#g_lf').value, lunch_to: $('#g_lt').value, attendance_target: Number($('#g_target').value), max_accuracy_m: Number($('#g_acc').value),
     hr_whatsapp: $('#g_hrwa').value.trim() || null, al_cf_max: Number($('#g_cfmax').value), al_cf_until_month: Number($('#g_cfm').value), payroll_codes: Object.fromEntries([...document.querySelectorAll('.g_pc')].map(x => [x.dataset.k, x.value.trim().toUpperCase()])), work_days: [...document.querySelectorAll('.g_wd:checked')].map(x => Number(x.value)), optional_days: [...document.querySelectorAll('.g_od:checked')].map(x => Number(x.value)), updated_at: new Date().toISOString() };
   if (row.end_time <= row.start_time) return $('#g_err').innerHTML = '<div class="msg bad">End time must be after start time.</div>';
@@ -2192,7 +2244,7 @@ window.A = {
   recMonth: m => { S.recMonth = m; renderRecords(); }, recStaff: id => { S.recStaff = id; renderRecords(); },
   claimForm, submitClaim, cancelClaim, decideClaim, xMedical, staffSearch, staffOld, staffToggle, lsYear, calPick, calTab, calWho, calSearch, orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, cleanSelfies, coLeave, saveCoLeave, addCo, renameCo,
   admin: k => { S.admin = k; renderAdminTab(); }, decide, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
-  xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits,
+  xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits, fuDone, fuPick: d => { S.fuDay = d; followCal(); }, fuMonth: m => { S.fuMonth = m; followCal(); }, fuWho: w => { S.fuWho = w; followCal(); },
   staffForm, saveStaff, resetLogin, toggleStaff, delStaff, leaveRecord: (id, y) => leaveRecord(id, y), addGrant, delGrant, xLeaveRecord, siteForm, sitePos, saveSite, toggleSite,
   hol: y => admHolidays(y), addHol, bulkHol, delHol, saveSettings,
 };
