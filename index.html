@@ -619,7 +619,7 @@ async function renderTeam() {
   S.teamTab = S.teamTab || 'PENDING';
   main('<div class="card muted">Loading…</div>');
   try {
-    const [all, claims] = await Promise.all([q(sb.from('requests').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED']).order('created_at', { ascending: false }).limit(300)),
+    const [all, claims] = await Promise.all([q(sb.from('requests').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']).order('created_at', { ascending: false }).limit(300)),
       q(sb.from('medical_claims').select('*').in('status', ['PENDING', 'APPROVED', 'REJECTED']).order('created_at', { ascending: false }).limit(300)).catch(() => [])]);
     const lim = Number(S.settings.medical_limit ?? 800), yr = C.today().slice(0, 4);
     const medUsed = id => claims.filter(c => c.staff_id === id && c.status !== 'REJECTED' && c.visit_date.startsWith(yr)).reduce((a, c) => a + Number(c.amount), 0);
@@ -637,12 +637,12 @@ async function renderTeam() {
     const corrN = r => all.filter(x => x.kind === 'CORRECTION' && x.staff_id === r.staff_id && ['PENDING', 'APPROVED'].includes(x.status) && x.date_from.slice(0, 7) === r.date_from.slice(0, 7)).length;
     const corrInfo = r => r.kind !== 'CORRECTION' || r.status !== 'PENDING' ? '' : `<div class="small">That day already: <b>${esc((dayLogs[r.staff_id + r.date_from] || []).join(', ') || 'nothing')}</b> · ${corrN(r)} request(s) this month</div>`;
     main(`<div class="title"><h2>Team Leave</h2>${isHR() ? `<button class="btn" onclick="A.hrLeaveForm()">＋ Record leave for staff</button>` : ''}</div>
-      ${seg([['PENDING', `Pending (${cnt('PENDING')})`], ['APPROVED', `Approved (${cnt('APPROVED')})`], ['REJECTED', `Rejected (${cnt('REJECTED')})`]], S.teamTab, 'A.teamTab')}
+      ${seg([['PENDING', `Pending (${cnt('PENDING')})`], ['APPROVED', `Approved (${cnt('APPROVED')})`], ['REJECTED', `Rejected (${cnt('REJECTED')})`], ['CANCELLED', `Cancelled (${cnt('CANCELLED')})`]], S.teamTab, 'A.teamTab')}
       <div class="card list">${list.length ? list.map(r => `<div class="row top"><div><b>${esc(byId[r.staff_id]?.name || '?')}</b> · ${reqLabel(r)}
         <div class="small">${r.kind === 'CORRECTION' ? `Add ${ACT[r.corr_type]} at ${String(r.corr_time).slice(0, 5)} on ${dayLabel(r.date_from)}` : `${dayLabel(r.date_from)}${r.date_to !== r.date_from ? ' – ' + dayLabel(r.date_to) : ''} · ${r.days} working day${r.days == 1 ? '' : 's'}`}</div>
         <div class="muted small">${r.reason ? esc(r.reason) + ' · ' : ''}applied ${fmtDate(C.ymd(r.created_at))}${r.decision_note ? ' · ' + esc(r.decision_note) : ''}</div>
         ${corrInfo(r)}${r.remark ? `<div><span class="chip warn">${esc(r.remark)}</span></div>` : ''}${r.attachment_path ? `<button class="btn small" onclick="A.openFile('${esc(r.attachment_path)}')">${r.kind === 'CORRECTION' ? 'View proof' : 'View slip'}</button>` : r.kind === 'CORRECTION' ? '<span class="chip warn">no proof</span>' : ''}</div>
-        ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>
+        ${r.status === 'PENDING' && canViewAll() && r.staff_id !== S.me.id ? `<div class="col"><button class="btn primary small" onclick="A.decide(${r.id},true)">Approve</button><button class="btn small" onclick="A.decide(${r.id},false)">Reject</button></div>` : r.status === 'PENDING' && r.staff_id === S.me.id ? '<span class="chip warn">waiting for approval</span>' : r.status === 'APPROVED' && r.kind !== 'CORRECTION' && isHR() ? `<div class="col">${statusChip(r.status)}<button class="btn small" onclick="A.hrCancel(${r.id})">Cancel leave</button></div>` : statusChip(r.status)}</div>`).join('') : '<p class="muted">Nothing here.</p>'}</div>
       ${clist.length ? `<div class="card list"><h3>🩺 Medical claims</h3>${clist.map(c => `<div class="row top"><div><b>${esc(byId[c.staff_id]?.name || '?')}</b> · RM${Number(c.amount).toFixed(2)}
         <div class="small">${dayLabel(c.visit_date)} · ${esc(c.clinic)}${c.note ? ' · ' + esc(c.note) : ''}</div>
         <div class="muted small">Used this year RM${medUsed(c.staff_id).toFixed(2)} of RM${lim.toFixed(2)} · ${mcOn(c) ? 'MC / HL on that day' : 'no MC that day'} · check the receipt: no dental, optical, vaccination${c.decision_note ? ' · ' + esc(c.decision_note) : ''}</div>
@@ -1614,6 +1614,20 @@ async function decide(id, ok) {
     } else toast(ok ? 'Approved.' : 'Rejected.');
   } catch (e) { toast(errMsg(e), true); }
 }
+async function hrCancel(id) {
+  const all = await q(sb.from('requests').select('*').eq('id', id)); const r = all[0]; if (!r) return;
+  const st = S.staff.find(x => x.id === r.staff_id);
+  const what = `${KIND[r.kind]} ${leaveWhen(r)}`;
+  const note = prompt(`Cancel ${st ? st.name + "'s " : ''}${what}?\nThe days go back to their leave balance.\n\nReason (shown to the staff):`, 'Staff no longer taking this leave');
+  if (note === null) return;
+  try {
+    const extra = await q(sb.rpc('hr_cancel_request', { p_id: id, p_note: note }));
+    await renderTeam();
+    const msg = `Hi ${st ? st.name : ''}, your ${what} has been CANCELLED${extra ? ' (including the unpaid part)' : ''}.${note ? ' Reason: ' + note : ''} – ${S.me.name}`;
+    if (st) waModal('Leave cancelled', st.name, st.phone, msg, `No WhatsApp number for ${st.name}. Add it in Admin → Staff → Edit.`);
+    else toast('Leave cancelled.');
+  } catch (e) { toast(errMsg(e), true); }
+}
 async function openFile(path) {
   const w = window.open('', '_blank'); // open the tab first (phones block tabs opened after a delay)
   try { const url = await signed(path); if (w) { w.opener = null; w.location.href = url; } else location.href = url; }
@@ -2243,7 +2257,7 @@ window.A = {
   visitForm, saveVisit, ics: downloadIcs, calendar: o => { const v = S.followCache?.[o.id]; if (v) calendarModal(v, false); },
   recMonth: m => { S.recMonth = m; renderRecords(); }, recStaff: id => { S.recStaff = id; renderRecords(); },
   claimForm, submitClaim, cancelClaim, decideClaim, xMedical, staffSearch, staffOld, staffToggle, lsYear, calPick, calTab, calWho, calSearch, orgChart, orgZoom, handbook, hbSearch, hbForm, hbSave, hbDel, hbBulk, hbPdf, leaveForm, leaveKind, submitLeave, corrForm, submitCorr, cancelReq, cleanSelfies, coLeave, saveCoLeave, addCo, renameCo,
-  admin: k => { S.admin = k; renderAdminTab(); }, decide, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
+  admin: k => { S.admin = k; renderAdminTab(); }, decide, hrCancel, hrLeaveForm, hrLeaveSave, repMonth: m => { S.repMonth = m; admReports(); },
   xBoss, xCompliance, xDetail, xLeaveYear, xLeaveMonth, xPayOT, xPayLeave, visits: r => admVisits(r), xVisits, fuDone, fuPick: d => { S.fuDay = d; followCal(); }, fuMonth: m => { S.fuMonth = m; followCal(); }, fuWho: w => { S.fuWho = w; followCal(); },
   staffForm, saveStaff, resetLogin, toggleStaff, delStaff, leaveRecord: (id, y) => leaveRecord(id, y), addGrant, delGrant, xLeaveRecord, siteForm, sitePos, saveSite, toggleSite,
   hol: y => admHolidays(y), addHol, bulkHol, delHol, saveSettings,
